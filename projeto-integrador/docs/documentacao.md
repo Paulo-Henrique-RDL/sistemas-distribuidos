@@ -1,10 +1,10 @@
 # Documentação do Projeto — Contas a Pagar e a Receber
 
 **Disciplina:** Sistemas Distribuídos
-**Etapa:** Aplicação monolítica
+**Etapas:** aplicação monolítica (entregue em 04/10/2026) e arquitetura de microsserviços (06/12/2026)
 **Integrante:** Paulo Henrique Rodrigues de Lima
 
-> As seções **9, 10, 13, 18 e 19** pertencem à etapa de microsserviços e serão escritas na entrega de 06/12/2026, conforme o próprio enunciado indica. Elas aparecem aqui apenas como marcação.
+> Este documento acompanha as duas entregas. Na segunda, foram escritas as seções **9, 10, 13, 18 e 19**, que o enunciado reserva para a etapa de microsserviços, e as seções 3, 5, 11, 12, 14, 15, 16 e 17 ganharam uma parte sobre o que muda na versão distribuída.
 
 ---
 
@@ -68,6 +68,15 @@ Nas consultas, o filtro é traduzido antes de chegar ao banco:
 
 Assim as duas são disjuntas: nenhuma conta aparece nas duas listas, e a soma delas é o total de contas em aberto.
 
+### O que muda nas regras na versão de microsserviços
+
+| # | Regra | Resposta quando violada |
+| --- | --- | --- |
+| RN04–06 | **Substituídas por RN17.** Excluir pessoa, categoria ou forma de pagamento passa a ser uma **inativação**: o registro continua existindo com `ativo=false` (justificativa na seção 10) | 409 se já estiver inativo |
+| RN17 | Pessoa, categoria ou forma de pagamento inativa não pode ser usada em **novo** lançamento ou quitação. Contas antigas que já apontavam para ela continuam válidas e editáveis | 409 Conflict |
+| RN18 | A mesma `Idempotency-Key` não pode ser reaproveitada em outra operação ou em outra conta | 409 Conflict |
+| RN19 | O cadastro precisa estar no ar para lançar ou quitar uma conta; consultar não depende dele | 503 Service Unavailable |
+
 ## 4. Requisitos Funcionais
 
 | # | Requisito |
@@ -98,6 +107,10 @@ Assim as duas são disjuntas: nenhuma conta aparece nas duas listas, e a soma de
 | RNF07 | Executável sem instalação prévia | Maven Wrapper e banco embutido |
 | RNF08 | Rastreabilidade das contas no tempo | `dataCadastro` e `dataAtualizacao` automáticas |
 | RNF09 | Consultas paginadas | `Pageable` do Spring Data |
+| RNF10 | Cada serviço executável de forma independente | um projeto, um processo e uma porta por serviço |
+| RNF11 | Autonomia sobre os dados | um banco H2 por serviço; esquema versionado com Flyway |
+| RNF12 | Tolerância a falha parcial | limite de espera de 3 s, resposta 503 e relatório que degrada |
+| RNF13 | Repetição segura de operações | cabeçalho `Idempotency-Key` na criação e na quitação |
 
 ## 6. Principais Funcionalidades
 
@@ -235,11 +248,100 @@ flowchart TB
 
 ## 9. Arquitetura de Microsserviços
 
-> Entrega de 06/12/2026.
+A aplicação foi dividida em **quatro serviços independentes**. Cada um é um projeto Spring Boot próprio, roda em um processo próprio, em uma porta própria, e — com exceção do relatório — tem o próprio banco de dados, que nenhum outro serviço abre.
+
+```mermaid
+flowchart LR
+    Cliente["Cliente HTTP<br/>(curl, Postman, navegador)"]
+
+    subgraph CAD["cadastro-service · 8101"]
+        CADAPI["API de pessoas,<br/>categorias e formas"]
+    end
+    subgraph CP["contas-pagar-service · 8102"]
+        CPAPI["API de contas a pagar"]
+    end
+    subgraph CR["contas-receber-service · 8103"]
+        CRAPI["API de contas a receber"]
+    end
+    subgraph REL["relatorio-service · 8104"]
+        RELAPI["API de relatórios"]
+    end
+
+    DBCAD[("cadastro.mv.db<br/>pessoa · categoria<br/>forma_pagamento")]
+    DBCP[("contas-pagar.mv.db<br/>conta_pagar<br/>requisicao_processada")]
+    DBCR[("contas-receber.mv.db<br/>conta_receber<br/>requisicao_processada")]
+
+    Cliente --> CADAPI
+    Cliente --> CPAPI
+    Cliente --> CRAPI
+    Cliente --> RELAPI
+
+    CPAPI -->|"REST: fornecedor, categoria, forma"| CADAPI
+    CRAPI -->|"REST: cliente, categoria, forma"| CADAPI
+    RELAPI -->|"REST: /totais"| CPAPI
+    RELAPI -->|"REST: /totais"| CRAPI
+
+    CADAPI --- DBCAD
+    CPAPI --- DBCP
+    CRAPI --- DBCR
+```
+
+| Serviço | Porta | Responsabilidade | Banco | Depende de |
+| --- | --- | --- | --- | --- |
+| `cadastro-service` | 8101 | Pessoas, categorias e formas de pagamento | `cadastro` | ninguém |
+| `contas-pagar-service` | 8102 | Contas a pagar e registro do pagamento | `contas-pagar` | cadastro |
+| `contas-receber-service` | 8103 | Contas a receber e registro do recebimento | `contas-receber` | cadastro |
+| `relatorio-service` | 8104 | Resumo financeiro do período (saldos) | nenhum | contas a pagar e a receber |
+
+**Organização interna.** Cada serviço mantém as camadas do monolito — `controlador`, `servico`, `repositorio`, `modelo`, `dto`, `excecao` — e ganha um pacote novo, `integracao`, onde ficam as únicas classes que fazem chamadas pela rede (`CadastroClient` nos serviços de contas, `ContasClient` no relatório). O resto do código não sabe que existe rede: o serviço de negócio chama um método Java e recebe um objeto ou uma exceção.
+
+**O que foi reaproveitado do monolito.** As regras de negócio (RN07 a RN16), a derivação da situação `VENCIDA`, os DTOs, as validações, o formato de erro e o tratador de erros vieram do monolito praticamente sem alteração. A API de cada serviço mantém **as mesmas rotas e o mesmo JSON** do monolito: quem consumia `POST /api/contas-pagar` na porta 8080 passa a chamar a mesma rota na porta 8102 e recebe a mesma resposta.
+
+**O que é duplicado de propósito.** `ErroResposta`, as exceções e o `TratadorDeErros` existem em cópias separadas em cada serviço. Uma biblioteca compartilhada evitaria a repetição, mas amarraria os serviços: mudar o formato de erro de um obrigaria a republicar todos. Algumas dezenas de linhas repetidas foram consideradas um custo menor que esse acoplamento.
 
 ## 10. Justificativa da Divisão dos Serviços
 
-> Entrega de 06/12/2026.
+O enunciado sugere cinco serviços: pessoas, contas a pagar, contas a receber, categorias e relatórios. A divisão adotada segue a sugestão com **uma junção**: pessoas, categorias e formas de pagamento formam um único serviço de cadastros.
+
+### Por que juntar os três cadastros
+
+- **Mudam juntos e pelo mesmo motivo.** São tabelas de apoio, alteradas pela mesma pessoa (quem administra o cadastro), raramente e sem regras que envolvam as contas.
+- **São consultados juntos.** Para lançar uma conta, o serviço de contas precisa confirmar a pessoa *e* a categoria. Com três serviços separados, seriam três chamadas de rede e três pontos de falha para uma única operação.
+- **Não têm regra de negócio entre si nem com as contas.** Separá-los não traria independência real: só mais processos para ligar, monitorar e manter.
+
+Separar um serviço só se justifica quando ele precisa evoluir, escalar ou falhar de forma independente. Nenhum dos três cadastros tem esse motivo sozinho.
+
+### Por que contas a pagar e contas a receber são serviços diferentes
+
+São os dois núcleos do sistema e têm motivos reais para estarem separados: regras próprias (pagamento × recebimento, situação `PAGA` × `RECEBIDA`), volumes diferentes e equipes que, numa empresa, costumam ser diferentes (quem paga fornecedores não é quem cobra clientes). O monolito já tinha sido modelado com essa divisão em mente — duas entidades e duas tabelas, em vez de uma tabela com campo de tipo —, então o corte não exigiu separar dados que estavam misturados.
+
+### Por que o relatório é um serviço à parte
+
+O relatório só lê. Ele cruza dados de contas a pagar e de contas a receber, que agora estão em bancos diferentes, e precisa de um lugar para fazer essa junção. Deixá-lo dentro de um dos serviços de contas faria esse serviço depender do outro. Como serviço próprio, ele:
+
+- não é dono de nenhum dado e por isso **não tem banco**;
+- pode ficar fora do ar sem afetar nenhum lançamento;
+- pode **degradar** quando um dos lados cai, devolvendo o que conseguiu (seção 14).
+
+### A direção das dependências
+
+```
+relatorio-service ──► contas-pagar-service ──► cadastro-service
+                  └─► contas-receber-service ─┘
+```
+
+As setas apontam sempre para baixo e não há ciclo. O cadastro não conhece ninguém; as contas conhecem só o cadastro; o relatório conhece só as contas. Isso permite ligar os serviços de baixo para cima e garante que a queda de um serviço afete apenas quem está acima dele.
+
+### Consequência da divisão: excluir virou inativar
+
+No monolito, a regra RN04 impedia excluir uma pessoa com contas vinculadas — bastava consultar as tabelas de conta no mesmo banco. Na versão distribuída, o cadastro não enxerga essas tabelas. Havia duas saídas:
+
+| Alternativa | Problema |
+| --- | --- |
+| O cadastro pergunta aos dois serviços de contas antes de excluir | Cria um **ciclo** (contas → cadastro → contas) e faz a exclusão falhar sempre que um serviço de contas estiver fora do ar |
+| **A exclusão vira inativação** (adotada) | O registro continua existindo com `ativo=false`; contas antigas continuam válidas; os serviços de contas recusam **novos** lançamentos para quem está inativo |
+
+A segunda preserva o histórico — que era o objetivo da RN04 — sem criar dependência nova. As regras RN04 a RN06 passam a ser cumpridas por RN17 (seção 3).
 
 ## 11. Descrição das APIs
 
@@ -357,6 +459,53 @@ Toda falha devolve o mesmo formato:
 
 `campos` aparece apenas em erros de validação.
 
+### Na versão de microsserviços
+
+As rotas e os corpos são **os mesmos** descritos acima. O que muda é o endereço de cada recurso:
+
+| Recurso | Serviço | Base |
+| --- | --- | --- |
+| `/api/pessoas`, `/api/categorias`, `/api/formas-pagamento` | cadastro-service | `http://localhost:8101` |
+| `/api/contas-pagar` | contas-pagar-service | `http://localhost:8102` |
+| `/api/contas-receber` | contas-receber-service | `http://localhost:8103` |
+| `/api/relatorios` | relatorio-service | `http://localhost:8104` |
+
+Além disso:
+
+**Campo `ativo`.** Pessoas, categorias e formas de pagamento passam a responder com `"ativo": true|false`. `DELETE` inativa o registro (204) em vez de apagá-lo; um `GET` posterior continua respondendo 200, com `ativo=false`.
+
+**Cabeçalho `Idempotency-Key` (opcional).** Aceito em `POST /api/contas-pagar`, `POST /api/contas-pagar/{id}/pagar` e nas rotas equivalentes de contas a receber.
+
+| Situação | Resposta |
+| --- | --- |
+| Primeira chamada com a chave | a de sempre (201 ao criar, 200 ao quitar) |
+| Mesma chave, mesma operação, de novo | **200** com a mesma conta e o cabeçalho `Idempotency-Replayed: true`; nada é executado de novo |
+| Mesma chave em outra operação ou outra conta | 409 |
+| Chave vazia ou com mais de 100 caracteres | 400 |
+| Sem a chave | comportamento do monolito (quitar de novo dá 409; criar de novo cria outra conta) |
+
+```sh
+curl -X POST http://localhost:8102/api/contas-pagar \
+  -H "Idempotency-Key: energia-2026-12" \
+  -H "Content-Type: application/json" \
+  -d '{"descricao":"Energia eletrica - dezembro","fornecedorId":2,"categoriaId":2,
+       "valor":845.10,"dataEmissao":"2026-12-01","dataVencimento":"2027-01-10"}'
+```
+
+**Totais — `GET /api/contas-pagar/totais?de=&ate=`** (e `/api/contas-receber/totais`). Quantidade e valor por situação no período de vencimento, mais `totalEmAberto`, `totalVencido` e `totalQuitado`. É o endpoint que o serviço de relatórios consome. 400 se `ate` for anterior a `de`.
+
+**Resumo financeiro — `GET /api/relatorios/resumo?de=&ate=`**
+
+| Campo | Significado |
+| --- | --- |
+| `contasPagar`, `contasReceber` | os totais de cada serviço |
+| `saldoRealizado` | total recebido − total pago |
+| `saldoPrevisto` | (a receber em aberto + vencido) − (a pagar em aberto + vencido) |
+| `completo` | `false` se algum serviço de contas não respondeu |
+| `indisponiveis` | nomes dos serviços que não responderam |
+
+Respostas: 200 (completo ou parcial), 400 (período inválido), 503 (nenhum serviço de contas respondeu).
+
 ## 12. Estratégia de Persistência
 
 **Banco H2 em arquivo**, gravado em `monolito/dados/contas.mv.db`. A escolha equilibra duas necessidades: não exigir instalação de SGBD para executar o projeto, e manter os dados entre reinicializações — o que um banco em memória não faria.
@@ -434,9 +583,167 @@ erDiagram
     FORMA_PAGAMENTO ||--o{ CONTA_RECEBER : "quita"
 ```
 
+### Na versão de microsserviços: um banco por serviço
+
+Cada serviço tem o **próprio arquivo H2**, em `microsservicos/<serviço>/dados/`, e nenhum serviço abre o banco de outro. Quem precisa de um dado alheio pergunta ao dono pela API.
+
+| Serviço | Arquivo | Tabelas |
+| --- | --- | --- |
+| cadastro-service | `dados/cadastro.mv.db` | `pessoa`, `categoria`, `forma_pagamento` |
+| contas-pagar-service | `dados/contas-pagar.mv.db` | `conta_pagar`, `requisicao_processada` |
+| contas-receber-service | `dados/contas-receber.mv.db` | `conta_receber`, `requisicao_processada` |
+| relatorio-service | — | — |
+
+**Esquema versionado com Flyway.** No monolito, o Hibernate criava as tabelas (`ddl-auto=update`). Aqui, cada serviço traz scripts SQL numerados que o Flyway executa ao subir: `db/migration/V1__...` cria as tabelas e `db/dados/V2__...` carrega os dados de exemplo. O Flyway registra o que já executou, então reiniciar não duplica dados. O Hibernate fica só em `ddl-auto=validate`: confere se as entidades batem com as tabelas e se recusa a subir se não baterem. Esses scripts são os **arquivos de criação e configuração do banco** pedidos nas entregas.
+
+**Sem chave estrangeira entre serviços.** A tabela `conta_pagar` guarda `fornecedor_id`, mas não pode ter `FOREIGN KEY` para `pessoa`: a tabela está em outro banco, que este não enxerga. A existência do fornecedor é garantida pela chamada ao cadastro **antes** de gravar.
+
+**Cópia do nome no lançamento.** Além do id, a conta guarda o nome do fornecedor, da categoria e da forma de pagamento (`fornecedor_nome`, `categoria_nome`, `forma_pagamento_nome`). Dois motivos:
+
+1. **Autonomia:** consultar e listar contas não depende do cadastro estar no ar.
+2. **Histórico:** a conta registra com quem a obrigação foi assumida. Se o cadastro for renomeado depois, a conta antiga mantém o nome original, como uma nota fiscal emitida não muda.
+
+O custo é que o nome na conta pode ficar diferente do cadastro atual. Para dados de histórico financeiro, isso é o comportamento desejado.
+
+**Requisições processadas.** A tabela `requisicao_processada` guarda cada `Idempotency-Key` já executada, com a operação e o id da conta. A chave é a chave primária: duas repetições simultâneas não conseguem gravar a mesma chave, e a segunda é desfeita por inteiro, conta incluída.
+
+**DER de cada serviço:**
+
+```mermaid
+erDiagram
+    PESSOA {
+        bigint id PK
+        varchar nome
+        varchar documento UK
+        varchar tipo
+        varchar email
+        varchar telefone
+        boolean ativo
+    }
+    CATEGORIA {
+        bigint id PK
+        varchar nome UK
+        varchar descricao
+        boolean ativo
+    }
+    FORMA_PAGAMENTO {
+        bigint id PK
+        varchar nome UK
+        boolean ativo
+    }
+```
+
+*cadastro-service — três tabelas sem relação entre si.*
+
+```mermaid
+erDiagram
+    CONTA_PAGAR {
+        bigint id PK
+        varchar descricao
+        varchar numero_documento
+        bigint fornecedor_id "id no cadastro-service"
+        varchar fornecedor_nome "cópia no lançamento"
+        bigint categoria_id "id no cadastro-service"
+        varchar categoria_nome "cópia no lançamento"
+        numeric valor
+        date data_emissao
+        date data_vencimento
+        date data_pagamento
+        numeric valor_pago
+        bigint forma_pagamento_id "id no cadastro-service"
+        varchar forma_pagamento_nome "cópia na quitação"
+        varchar situacao
+        varchar observacao
+        timestamp data_cadastro
+        timestamp data_atualizacao
+    }
+    REQUISICAO_PROCESSADA {
+        varchar chave PK "Idempotency-Key"
+        varchar operacao "CRIAR ou PAGAR"
+        bigint conta_id
+        timestamp data_registro
+    }
+    CONTA_PAGAR ||--o{ REQUISICAO_PROCESSADA : "registrada por"
+```
+
+*contas-pagar-service. O contas-receber-service é o espelho: `conta_receber` com `cliente_*`, `data_recebimento`, `valor_recebido` e `forma_recebimento_*`.*
+
+`REQUISICAO_PROCESSADA` aponta para a conta, mas sem chave estrangeira declarada: o registro deve continuar existindo se a conta for excluída, para que a chave não possa ser reaproveitada.
+
 ## 13. Forma de Comunicação entre os Serviços
 
-> Entrega de 06/12/2026.
+### Mecanismo escolhido: REST síncrono
+
+Os serviços conversam por **HTTP com JSON**, de forma síncrona: quem chama espera a resposta. A chamada é feita com o `RestClient` do Spring, o cliente HTTP recomendado desde o Spring 6.1 (o `RestTemplate` está em modo de manutenção).
+
+**Por que síncrono, e não eventos ou filas.** As duas conversas do sistema são perguntas que precisam de resposta antes de continuar:
+
+- ao lançar uma conta: *esse fornecedor existe e está ativo? qual o nome dele?* — sem a resposta, não há como aceitar ou recusar o lançamento;
+- ao montar o relatório: *quais são os totais do período?* — sem a resposta, não há relatório.
+
+Mensageria resolve outro tipo de problema: avisar que algo aconteceu sem esperar resposta, ou desacoplar no tempo quem produz e quem consome. Usá-la aqui exigiria um broker (RabbitMQ, Kafka) a mais para instalar e operar, e transformaria uma pergunta simples em um fluxo de pedido e resposta assíncrono. Seria complexidade sem problema correspondente.
+
+### Quem chama quem
+
+```mermaid
+flowchart TB
+    subgraph Contas["Serviços de contas"]
+        CP["contas-pagar-service<br/><i>CadastroClient</i>"]
+        CR["contas-receber-service<br/><i>CadastroClient</i>"]
+    end
+    REL["relatorio-service<br/><i>ContasClient ×2</i>"]
+    CAD["cadastro-service"]
+
+    CP -->|"GET /api/pessoas/{id}<br/>GET /api/categorias/{id}<br/>GET /api/formas-pagamento/{id}"| CAD
+    CR -->|"GET /api/pessoas/{id}<br/>GET /api/categorias/{id}<br/>GET /api/formas-pagamento/{id}"| CAD
+    REL -->|"GET /api/contas-pagar/totais"| CP
+    REL -->|"GET /api/contas-receber/totais"| CR
+```
+
+| Quem chama | Quando | O que pergunta | Classe |
+| --- | --- | --- | --- |
+| contas a pagar / a receber | ao criar e ao alterar uma conta | pessoa e categoria (existem? estão ativas? nome?) | `CadastroClient` |
+| contas a pagar / a receber | ao registrar a quitação | forma de pagamento | `CadastroClient` |
+| relatório | ao montar o resumo | totais do período | `ContasClient` |
+
+Consultar uma conta, listar contas, cancelar e excluir **não fazem nenhuma chamada de rede**: tudo o que essas operações precisam está no banco do próprio serviço.
+
+### Como um serviço encontra o outro
+
+Pelo endereço configurado no `application.properties` de quem chama:
+
+```properties
+servicos.cadastro.url=http://localhost:8101
+servicos.timeout-segundos=3
+```
+
+O endereço nunca aparece no código. Trocar de ambiente — outra máquina, outra porta, um contêiner — é trocar uma linha de configuração.
+
+Um **serviço de descoberta** (Eureka, Consul) foi considerado e deixado de fora. Ele resolve o problema de endereços que mudam sozinhos: várias instâncias de um serviço subindo e caindo, cada uma numa porta. Com quatro serviços de endereço fixo, ele seria um quinto processo para manter no ar, sem problema a resolver. Como toda chamada de rede está isolada nas classes do pacote `integracao`, adotá-lo depois exige mudar só essas classes.
+
+### O que acontece em cada tipo de resposta
+
+O `CadastroClient` distingue os dois jeitos de uma chamada dar errado, porque eles significam coisas diferentes:
+
+| O que aconteceu do outro lado | O que este serviço responde | Por quê |
+| --- | --- | --- |
+| 200 com os dados | segue a operação | — |
+| 404 — o registro não existe | **404**, com a mensagem do recurso | o erro é de quem chamou: pediu algo que não existe |
+| conexão recusada (serviço desligado) | **503** | indisponibilidade, não erro do cliente |
+| tempo de espera esgotado (3 s) | **503** | idem |
+| 5xx — o outro serviço falhou | **503** | idem |
+
+### As perguntas do enunciado
+
+| Pergunta (enunciado, seção 6) | Resposta neste projeto |
+| --- | --- |
+| O que acontece quando um serviço está indisponível? | Quem depende dele responde **503** com o nome do serviço que falhou, sem gravar nada pela metade. Operações que não dependem dele continuam funcionando. O relatório devolve resultado parcial. |
+| Como um serviço identifica outro serviço? | Por endereço em configuração (`servicos.*.url`), nunca no código. |
+| Como tratar falhas de comunicação? | Exceção própria (`ServicoIndisponivelException`) convertida em 503 pelo `TratadorDeErros`; o detalhe técnico vai para o log. |
+| Como evitar que uma falha se propague? | **Limite de espera** de 3 segundos em toda chamada: um serviço travado não prende as threads de quem o chama. Chamadas de rede **antes** de gravar, para a falha não deixar dado incompleto. Leituras sem chamada de rede. |
+| Como garantir que uma operação não seja executada em duplicidade? | Cabeçalho **`Idempotency-Key`** na criação e na quitação (seção 14), além da regra de negócio que já impedia quitar duas vezes. |
+| Como acompanhar uma requisição que percorre vários serviços? | Cada serviço registra no log a dependência que falhou e o endereço da requisição. Um identificador de correlação propagado entre os serviços (por exemplo, com Micrometer Tracing) seria o passo seguinte; não foi implementado nesta versão. |
+| Como manter a consistência dos dados? | Cada operação grava em **um único banco**, dentro de uma transação local. Os dados de outro serviço são consultados antes e copiados (o nome) no momento do lançamento. Nenhuma operação precisa gravar em dois bancos — ver seção 18. |
 
 ## 14. Tratamento de Falhas
 
@@ -470,6 +777,35 @@ Uma exceção não prevista responde com mensagem genérica, enquanto a exceçã
 
 As regras de unicidade são verificadas no serviço antes da gravação, mas as restrições também existem no banco. Em acesso concorrente, duas requisições podem passar pela validação no mesmo instante e só o banco barrar a segunda — que é capturada e convertida em 409.
 
+### Na versão de microsserviços
+
+Os quatro serviços mantêm o mesmo `TratadorDeErros` e o mesmo formato de resposta. Surgem três situações novas, todas ligadas à rede.
+
+| Situação | Exceção | Status | Significado |
+| --- | --- | --- | --- |
+| Serviço de que este depende não respondeu | `ServicoIndisponivelException` | **503** | indisponibilidade temporária; tentar de novo pode funcionar |
+| Cabeçalho `Idempotency-Key` inválido | `RequisicaoInvalidaException` | **400** | corrija o cabeçalho |
+| Período com data final antes da inicial (totais e relatório) | `RequisicaoInvalidaException` | **400** | corrija o período |
+
+**Por que 503, e não 500.** 500 significa defeito no próprio serviço. Quando o cadastro está fora do ar, o serviço de contas não tem defeito nenhum: depende de algo que está temporariamente indisponível. O 503 comunica exatamente isso, e a mensagem diz qual serviço falhou:
+
+```json
+{
+  "status": 503,
+  "erro": "Service Unavailable",
+  "mensagem": "O servico cadastro-service nao respondeu. Tente novamente em instantes.",
+  "caminho": "/api/contas-pagar"
+}
+```
+
+**Limite de espera.** Toda chamada entre serviços desiste depois de **3 segundos**, tanto para conectar quanto para ler a resposta. Sem esse limite, um serviço travado (não desligado, mas lento) prenderia cada requisição de quem o chama; as threads do servidor se esgotariam e o serviço que chama pararia também. É assim que uma falha se espalha por um sistema distribuído, e o limite de espera interrompe essa corrente.
+
+**Rede antes, banco depois.** Os serviços de contas consultam o cadastro **antes** de gravar qualquer coisa. Se a chamada falhar, nada foi escrito e não há o que desfazer. As regras locais (conta já quitada, cancelada, data retroativa) são verificadas antes da chamada de rede: não faz sentido perguntar ao cadastro sobre uma conta que já seria recusada.
+
+**Degradação do relatório.** Se um dos serviços de contas não responde, o relatório **não falha**: devolve 200 com o lado que respondeu, `completo=false`, a lista `indisponiveis` e os saldos nulos — um saldo calculado com um lado só seria um número errado apresentado como certo. Só quando os dois lados falham a resposta é 503.
+
+**Operações repetidas.** Pela rede, o cliente pode não receber a resposta de uma operação que deu certo e repetir a chamada. O cabeçalho `Idempotency-Key` torna isso seguro: a segunda chamada com a mesma chave não executa nada e devolve o resultado da primeira. A chave é gravada na mesma transação da conta — ou as duas ficam gravadas, ou nenhuma.
+
 ## 15. Procedimentos para Executar a Aplicação
 
 **Pré-requisito:** JDK 21 ou superior. Nada mais precisa ser instalado.
@@ -490,6 +826,38 @@ A aplicação sobe em `http://localhost:8080` e cria o banco na primeira execuç
 **Recomeçar do zero:** pare a aplicação e apague a pasta `monolito/dados`.
 
 O passo a passo completo, com exemplos de chamada, está no [README](../README.md).
+
+### Versão de microsserviços
+
+**Pré-requisito:** o mesmo, JDK 21 ou superior.
+
+Cada serviço é ligado em um terminal próprio, a partir da pasta `microsservicos`, **nesta ordem** — cada um depende dos anteriores:
+
+```sh
+cd microsservicos
+./mvnw -f cadastro-service spring-boot:run         # terminal 1, porta 8101
+./mvnw -f contas-pagar-service spring-boot:run     # terminal 2, porta 8102
+./mvnw -f contas-receber-service spring-boot:run   # terminal 3, porta 8103
+./mvnw -f relatorio-service spring-boot:run        # terminal 4, porta 8104
+```
+
+No Windows, com PowerShell ou Prompt de Comando, use `mvnw` em vez de `./mvnw`.
+
+Na primeira execução, o Flyway cria os bancos e carrega os dados de exemplo — o log de cada serviço mostra `Successfully applied 2 migrations`.
+
+**Conferir se tudo está no ar:** `http://localhost:8101/actuator/health` (e 8102, 8103, 8104) deve responder `{"status":"UP"}`.
+
+**Console de cada banco:** `http://localhost:<porta>/h2-console`, usuário `sa`, senha em branco, com a JDBC URL:
+
+| Serviço | JDBC URL |
+| --- | --- |
+| cadastro | `jdbc:h2:file:./dados/cadastro;AUTO_SERVER=TRUE` |
+| contas a pagar | `jdbc:h2:file:./dados/contas-pagar;AUTO_SERVER=TRUE` |
+| contas a receber | `jdbc:h2:file:./dados/contas-receber;AUTO_SERVER=TRUE` |
+
+**Testes de um serviço:** `./mvnw -f contas-pagar-service test`. Os testes não precisam de nenhum serviço ligado.
+
+**Recomeçar do zero:** pare os serviços e apague as pastas `dados` de cada um.
 
 ## 16. Testes Realizados
 
@@ -544,6 +912,56 @@ Além dos automatizados, a aplicação foi exercitada pela API com 23 cenários,
 - `03-contas-receber-e-cancelamento.txt` — recebimento, cancelamento e regras de integridade
 - `04-persistencia-apos-reinicio.txt` — **prova de que os dados sobrevivem ao reinício**
 
+### Testes da versão de microsserviços
+
+São **90 testes automatizados**, distribuídos pelos quatro serviços. A saída completa está em [`evidencias/microsservicos/05-saida-dos-testes.txt`](evidencias/microsservicos/05-saida-dos-testes.txt).
+
+| Serviço | Classe | Testes | O que cobre |
+| --- | --- | --- | --- |
+| cadastro | `PessoaControladorTest` | 8 | CRUD, duplicidade, validação, inativação |
+| cadastro | `CategoriaEFormaControladorTest` | 3 | duplicidade ignorando maiúsculas, inativação |
+| contas a pagar | `ContaPagarControladorTest` | 16 | os cenários do monolito, com o cadastro simulado |
+| contas a pagar | `DistribuicaoTest` | 12 | indisponibilidade, inativos, idempotência, totais |
+| contas a pagar | `CadastroClientTest` | 5 | **comunicação real por HTTP**: 200, 404, 500, tempo esgotado, serviço desligado |
+| contas a pagar | `SituacaoDerivadaTest` | 4 | unidade, situação VENCIDA |
+| contas a receber | as mesmas quatro classes | 37 | espelho de contas a pagar |
+| relatório | `RelatorioControladorTest` | 5 | relatório completo, parcial, 503, período inválido |
+
+**Como os serviços são testados isoladamente.** Nos testes dos serviços de contas, o `CadastroClient` é substituído por um *mock* (`@MockitoBean`), que responde como o cadastro responderia — ou lança a exceção de indisponibilidade. Assim cada serviço é testado sem depender de outro processo no ar.
+
+**Como a comunicação é testada de verdade.** O `CadastroClientTest` não usa mock: sobe um servidor HTTP mínimo (o `HttpServer` do próprio JDK) fazendo o papel do cadastro, e o cliente conversa com ele pela rede. É o único jeito de provar que o 404 vira 404, que a conexão recusada vira 503 e que o limite de espera realmente interrompe uma resposta lenta.
+
+| Cenário novo | Dados | Resultado esperado | Obtido |
+| --- | --- | --- | --- |
+| **Cadastro fora do ar ao criar conta** | `CadastroClient` lança indisponibilidade | 503 e nenhuma conta gravada | ✔ |
+| **Cadastro fora do ar ao pagar** | idem, com conta aberta | 503 e a conta continua ABERTA | ✔ |
+| **Consultar com o cadastro fora do ar** | idem | 200: leitura não depende do cadastro | ✔ |
+| Fornecedor inativo | cadastro responde `ativo=false` | 409 | ✔ |
+| Editar conta de fornecedor inativado depois | conta criada, fornecedor inativado | 200 | ✔ |
+| **Criar duas vezes com a mesma chave** | `Idempotency-Key: compra-papel-001` repetida | 201, depois 200 com o mesmo id; uma conta no banco | ✔ |
+| Criar duas vezes sem chave | sem cabeçalho | duas contas, como no monolito | ✔ |
+| **Pagar duas vezes com a mesma chave** | `Idempotency-Key: pagamento-001` repetida | 200 nas duas, a segunda com `Idempotency-Replayed` | ✔ |
+| Mesma chave em outra conta | chave já usada na conta 1, enviada para a conta 2 | 409 | ✔ |
+| Chave em branco | `Idempotency-Key: " "` | 400 | ✔ |
+| Situação de outro serviço no filtro | `?situacao=RECEBIDA` em contas a pagar | 400 | ✔ |
+| Totais por situação | uma conta aberta, uma paga | contagem e soma corretas | ✔ |
+| Cadastro responde 404 (rede real) | servidor de teste devolve 404 | `RecursoNaoEncontradoException` | ✔ |
+| Cadastro responde 500 (rede real) | servidor de teste devolve 500 | `ServicoIndisponivelException` | ✔ |
+| **Cadastro lento (rede real)** | resposta em 2 s, limite de 1 s | desiste no limite | ✔ |
+| **Cadastro desligado (rede real)** | porta sem ninguém escutando | `ServicoIndisponivelException` | ✔ |
+| **Relatório com um serviço fora** | contas a receber indisponível | 200, `completo=false`, sem saldos | ✔ |
+| **Relatório com os dois fora** | ambos indisponíveis | 503 | ✔ |
+| Relatório com período invertido | `de` depois de `ate` | 400, sem nenhuma chamada de rede | ✔ |
+| Pessoa excluída | DELETE e depois GET | 204, depois 200 com `ativo=false` | ✔ |
+| Pessoa excluída duas vezes | DELETE repetido | 204, depois 409 | ✔ |
+
+**Testes manuais com os quatro serviços no ar**, cujas saídas estão em [`evidencias/microsservicos/`](evidencias/microsservicos/):
+
+- `01-servicos-e-cadastros.txt` — os quatro serviços no ar, dados de exemplo, cadastro e duplicidade
+- `02-comunicacao-entre-servicos.txt` — conta criada com dados do cadastro, 404 repassado, nome copiado que não muda, inativação, quitação e relatório completo
+- `03-operacoes-repetidas.txt` — `Idempotency-Key` na criação e no pagamento
+- `04-falhas-e-indisponibilidade.txt` — **cada serviço desligado de verdade**: 503 ao criar e pagar, leitura funcionando, relatório parcial, relatório 503, religamento e **dados preservados após o reinício**
+
 ## 17. Dificuldades Encontradas
 
 ### Spring Boot 4 não existe no repositório público
@@ -564,21 +982,66 @@ As classes de teste rodam na mesma JVM e compartilham o banco. A limpeza de uma 
 
 No mesmo lote, outro erro mais sutil: a extração do id da resposta usava uma expressão regular gulosa, que capturava o `id` do objeto aninhado em vez do id da conta. Os testes falhavam com 404 em contas que existiam. Trocado por leitura via JsonPath.
 
+### Uma regra que dependia de dados de outro serviço
+
+Ao separar os serviços, a regra "não excluir pessoa com contas vinculadas" deixou de ter como ser verificada: o cadastro não enxerga as tabelas de conta. A primeira ideia, fazer o cadastro perguntar aos serviços de contas, criaria uma dependência circular e faria a exclusão falhar sempre que um deles estivesse fora do ar. A solução foi mudar a regra para inativação, mantendo a intenção original de preservar o histórico (seção 10).
+
+### A chave de idempotência sendo atualizada em vez de recusada
+
+A tabela de requisições processadas usa a própria chave como chave primária, preenchida pelo cliente. O Spring Data, ao receber uma entidade com id já preenchido, entende que ela já existe e faz um `merge` — que, numa corrida entre duas requisições iguais, **atualizaria** a linha da outra em vez de falhar na duplicata. A proteção contra repetição simultânea não funcionaria. Resolvido fazendo a entidade implementar `Persistable` e informar que é nova, o que força um `INSERT` e deixa o banco barrar a segunda.
+
 ### _(a completar)_
 
 > Espaço para as demais dificuldades enfrentadas durante o desenvolvimento: aprendizado do Spring Boot, organização do tempo, uso do Git, decisões que precisaram ser revistas.
 
 ## 18. Comparação entre as Arquiteturas
 
-> Entrega de 06/12/2026.
+As duas versões implementam as mesmas regras de negócio e expõem as mesmas rotas. A diferença está em tudo o que fica em volta delas.
+
+| Aspecto | Monolito | Microsserviços |
+| --- | --- | --- |
+| **Complexidade de desenvolvimento** | Uma chamada entre módulos é uma chamada de método. Um projeto, um `pom.xml`, um conjunto de testes. | Toda chamada entre serviços exige cliente HTTP, limite de espera, tratamento de 404 × 503 e testes de indisponibilidade. Quatro projetos, quatro configurações. |
+| **Facilidade de manutenção** | Simples enquanto o sistema é pequeno: uma busca no código encontra tudo. | Cada serviço é menor e mais fácil de entender sozinho; uma mudança de contrato, porém, exige coordenar quem consome. |
+| **Implantação** | Um artefato, um comando. | Quatro processos, com ordem de subida (cadastro antes das contas, contas antes do relatório). |
+| **Escalabilidade** | Escala inteiro: para aguentar mais lançamentos de contas a pagar, replica-se também o cadastro e o relatório. | Escala por serviço: só o que está sob carga ganha mais instâncias. |
+| **Gerenciamento de dados** | Um banco, chaves estrangeiras, uma transação cobre tudo. | Um banco por serviço, sem chave estrangeira entre eles. A integridade entre bancos passa a ser responsabilidade do código (consulta antes de gravar, inativação em vez de exclusão). |
+| **Comunicação entre componentes** | Em memória, instantânea, não falha. | Pela rede: demora, pode falhar, pode não responder. |
+| **Tratamento de falhas** | Falha de um módulo é defeito e derruba a requisição (500). | Falha parcial passa a existir: um serviço pode estar fora enquanto os outros funcionam. Surgem o 503, o limite de espera e a degradação do relatório. |
+| **Monitoramento** | Um log, um processo para observar. | Quatro logs e quatro `/actuator/health`. Seguir uma requisição entre serviços exige correlação de logs, ainda não implementada. |
+| **Desempenho** | Lançar uma conta faz duas consultas no mesmo banco, em memória do mesmo processo. | Lançar uma conta faz duas chamadas HTTP antes de gravar. Na mesma máquina o acréscimo é pequeno; em rede real, cada chamada soma a latência da rede, e o pior caso passa a ser o limite de espera de 3 segundos. |
+| **Consistência das informações** | Forte: tudo na mesma transação. | Cada serviço é consistente consigo mesmo. Entre serviços, os nomes copiados podem ficar diferentes do cadastro atual (decisão consciente: a conta registra o nome do momento do lançamento). |
+| **Custo operacional** | Uma máquina, um processo. | Quatro processos e quatro bancos para manter, atualizar e acompanhar. |
+| **Facilidade para evolução** | Qualquer mudança exige republicar tudo. | Cada serviço evolui e é publicado sozinho, desde que mantenha o contrato da API. |
+
+### O que a migração mostrou na prática
+
+**A regra de negócio quase não mudou; a infraestrutura em volta dela, sim.** Os serviços de contas reaproveitaram as validações, a máquina de estados e a derivação de `VENCIDA` do monolito. O código novo é quase todo sobre a rede: `CadastroClient`, `ServicoIndisponivelException`, o tratamento do 503, a tabela de requisições processadas e os testes de falha.
+
+**Regras que dependiam de olhar dados alheios precisaram ser repensadas.** "Não excluir pessoa com contas" era uma linha de consulta no monolito. Na versão distribuída, ou se cria uma dependência circular, ou se muda a regra. A inativação preservou a intenção da regra (manter o histórico) sem criar o ciclo.
+
+**Problemas que não existiam passaram a existir.** No monolito, "o cliente repetiu a requisição porque não recebeu resposta" não é um cenário relevante. Pela rede, é. A idempotência foi a resposta a um problema que a própria distribuição criou.
+
+**A transação deixou de cobrir tudo.** O ponto mais delicado é a consistência entre bancos. O projeto foi desenhado para que **nenhuma operação precise gravar em dois serviços**. O caso que exigiria isso — baixar automaticamente um saldo em outro serviço ao quitar uma conta, por exemplo — pediria um padrão como a saga, com ações de compensação, porque não existe transação que abranja dois bancos.
+
+### Quando cada uma faz sentido
+
+Para o tamanho atual deste sistema — um domínio pequeno, uma equipe, pouco volume —, **o monolito é a escolha mais adequada**: entrega as mesmas funcionalidades com uma fração da complexidade operacional. Os microsserviços passam a compensar quando surge uma necessidade real que o monolito não atende: equipes diferentes publicando em ritmos diferentes, uma parte do sistema com carga muito maior que as outras, ou a necessidade de que a falha de uma parte não pare o resto.
 
 ## 19. Conclusão da Equipe
 
-> Entrega de 06/12/2026.
+O projeto foi construído duas vezes com as mesmas regras, e essa repetição foi o que tornou a comparação concreta.
+
+A primeira conclusão é que **microsserviços não são uma forma melhor de organizar código, e sim uma troca**. Ganha-se independência — de implantação, de escala e de falha — e paga-se com rede, com consistência mais fraca e com mais coisas para operar. O monolito bem organizado em camadas já tinha a separação de responsabilidades; o que os microsserviços acrescentaram foi a separação física, com todos os custos dela.
+
+A segunda é que **a preparação feita no monolito facilitou muito a migração**. As decisões tomadas na primeira etapa pensando na segunda — contas a pagar e a receber em tabelas separadas, regras concentradas nos serviços, DTOs separados das entidades, erros centralizados — fizeram com que a divisão fosse, em grande parte, mover código, e não reescrevê-lo.
+
+A terceira é que **o trabalho difícil de um sistema distribuído está nas falhas, não no caminho feliz**. Fazer um serviço chamar outro é simples. Decidir o que acontece quando o outro não responde, quando responde devagar, quando a mesma requisição chega duas vezes ou quando uma regra dependia de dados que agora moram em outro banco foi o que consumiu a maior parte das decisões desta etapa — e é o que os testes de indisponibilidade e de operações repetidas procuram comprovar.
 
 ---
 
 # Diagramas
+
+Os diagramas desta primeira parte são da versão monolítica. Os da versão de microsserviços vêm em seguida.
 
 ## Diagrama de Classes
 
@@ -822,4 +1285,253 @@ sequenceDiagram
     T-->>U: 409 Conflict
     deactivate T
     deactivate C
+```
+
+## Diagramas da versão de microsserviços
+
+Os diagramas de arquitetura e de comunicação estão nas seções 9 e 13; os DER de cada serviço, na seção 12.
+
+### Diagrama de Classes — contas-pagar-service
+
+```mermaid
+classDiagram
+    direction LR
+
+    class ContaPagarControlador {
+        -ContaPagarServico servico
+        +criar(chave, Requisicao) ResponseEntity
+        +buscar(situacao, de, ate, ...) ResponseEntity
+        +totais(de, ate) ResponseEntity
+        +pagar(id, chave, Pagamento) ResponseEntity
+        +cancelar(id) ResponseEntity
+        +excluir(id) ResponseEntity
+    }
+
+    class ContaPagarServico {
+        -ContaPagarRepositorio repositorio
+        -RequisicaoProcessadaRepositorio requisicoes
+        -CadastroClient cadastro
+        +criar(Requisicao, chave) Resultado
+        +pagar(id, Pagamento, chave) Resultado
+        +totais(de, ate) TotaisDto
+        -buscarRepeticao(chave, operacao, id)
+        -registrar(chave, operacao, id)
+    }
+
+    class CadastroClient {
+        -RestClient restClient
+        +buscarPessoa(id) Cadastro
+        +buscarCategoria(id) Cadastro
+        +buscarFormaPagamento(id) Cadastro
+    }
+
+    class ContaPagar {
+        -Long fornecedorId
+        -String fornecedorNome
+        -Long categoriaId
+        -String categoriaNome
+        +getSituacaoAtual() Situacao
+        +registrarPagamento(data, valor, formaId, formaNome)
+        +cancelar()
+    }
+
+    class RequisicaoProcessada {
+        -String chave
+        -Operacao operacao
+        -Long contaId
+        +isNew() boolean
+    }
+
+    class TratadorDeErros {
+        +tratarNaoEncontrado() 404
+        +tratarRegraDeNegocio() 409
+        +tratarServicoIndisponivel() 503
+        +tratarValidacao() 400
+    }
+
+    ContaPagarControlador --> ContaPagarServico
+    ContaPagarServico --> ContaPagarRepositorio
+    ContaPagarServico --> RequisicaoProcessadaRepositorio
+    ContaPagarServico --> CadastroClient
+    ContaPagarRepositorio ..> ContaPagar
+    RequisicaoProcessadaRepositorio ..> RequisicaoProcessada
+    CadastroClient ..> TratadorDeErros : 404 / 503
+```
+
+Comparado ao monolito, o `ContaPagarServico` deixou de depender de `PessoaServico`, `CategoriaServico` e `FormaPagamentoServico` — agora depende de um único `CadastroClient`, que esconde a rede. O contas-receber-service tem o mesmo desenho.
+
+### Diagrama de Componentes
+
+```mermaid
+flowchart TB
+    HTTP["Cliente HTTP"]
+
+    subgraph CAD["cadastro-service"]
+        CADW["Web: controladores<br/>+ tratador de erros"]
+        CADN["Negócio: serviços<br/>de cadastro"]
+        CADP["Persistência: JPA<br/>+ Flyway"]
+    end
+
+    subgraph CP["contas-pagar-service"]
+        CPW["Web"]
+        CPN["Negócio: regras<br/>+ idempotência"]
+        CPI["Integração:<br/>CadastroClient"]
+        CPP["Persistência"]
+    end
+
+    subgraph CR["contas-receber-service"]
+        CRW["Web"]
+        CRN["Negócio"]
+        CRI["Integração:<br/>CadastroClient"]
+        CRP["Persistência"]
+    end
+
+    subgraph REL["relatorio-service"]
+        RW["Web"]
+        RN["Negócio: composição<br/>e degradação"]
+        RI["Integração:<br/>ContasClient ×2"]
+    end
+
+    HTTP --> CADW & CPW & CRW & RW
+    CADW --> CADN --> CADP --> BD1[("H2 cadastro")]
+    CPW --> CPN --> CPP --> BD2[("H2 contas-pagar")]
+    CPN --> CPI -->|HTTP| CADW
+    CRW --> CRN --> CRP --> BD3[("H2 contas-receber")]
+    CRN --> CRI -->|HTTP| CADW
+    RW --> RN --> RI
+    RI -->|HTTP| CPW
+    RI -->|HTTP| CRW
+```
+
+### Diagrama de Pacotes — contas-pagar-service
+
+```mermaid
+flowchart TD
+    APP["br.edu.ifgoiano.contaspagar<br/><i>ContasPagarServiceApplication</i>"]
+    CTRL["controlador"]
+    SRV["servico"]
+    INT["integracao<br/><i>único pacote que usa a rede</i>"]
+    REP["repositorio"]
+    MOD["modelo"]
+    DTO["dto"]
+    EXC["excecao"]
+
+    APP --> CTRL
+    CTRL --> SRV
+    CTRL --> DTO
+    SRV --> INT
+    SRV --> REP
+    SRV --> DTO
+    SRV --> EXC
+    INT --> EXC
+    REP --> MOD
+    DTO --> MOD
+```
+
+O pacote `integracao` é a única novidade em relação ao monolito. Ele fica *abaixo* do serviço, no mesmo nível do repositório: para a regra de negócio, buscar uma pessoa no cadastro e buscar uma conta no banco são a mesma coisa — uma fonte de dados que pode falhar.
+
+### Diagrama de Casos de Uso
+
+```mermaid
+flowchart LR
+    Usuario(["👤 Usuário<br/>Financeiro"])
+
+    subgraph SCAD["cadastro-service"]
+        UC01(["Gerenciar pessoas"])
+        UC02(["Gerenciar categorias"])
+        UC03(["Gerenciar formas de pagamento"])
+        UC11(["Inativar cadastro"])
+    end
+
+    subgraph SCP["contas-pagar-service"]
+        UC04(["Lançar conta a pagar"])
+        UC06(["Registrar pagamento"])
+        UC08a(["Cancelar conta a pagar"])
+        UC09a(["Consultar contas a pagar"])
+    end
+
+    subgraph SCR["contas-receber-service"]
+        UC05(["Lançar conta a receber"])
+        UC07(["Registrar recebimento"])
+        UC08b(["Cancelar conta a receber"])
+        UC09b(["Consultar contas a receber"])
+    end
+
+    subgraph SREL["relatorio-service"]
+        UC12(["Consultar resumo financeiro"])
+    end
+
+    Usuario --> UC01 & UC02 & UC03 & UC11
+    Usuario --> UC04 & UC06 & UC08a & UC09a
+    Usuario --> UC05 & UC07 & UC08b & UC09b
+    Usuario --> UC12
+
+    UC04 -.->|"consulta pela rede"| UC01
+    UC04 -.->|"consulta pela rede"| UC02
+    UC06 -.->|"consulta pela rede"| UC03
+    UC05 -.->|"consulta pela rede"| UC01
+    UC07 -.->|"consulta pela rede"| UC03
+    UC12 -.->|"consulta pela rede"| UC09a
+    UC12 -.->|"consulta pela rede"| UC09b
+```
+
+Os casos de uso são os mesmos do monolito, mais a inativação e o resumo financeiro. As linhas tracejadas, que no monolito eram dependências internas, agora atravessam a fronteira entre serviços — e cada uma delas é um ponto onde a rede pode falhar.
+
+### Diagrama de Sequência — lançar e pagar com o cadastro, repetição e falha
+
+```mermaid
+sequenceDiagram
+    actor U as Usuário
+    participant CP as contas-pagar-service
+    participant CL as CadastroClient
+    participant CAD as cadastro-service
+    participant BD as Banco contas-pagar
+
+    U->>CP: POST /api/contas-pagar<br/>Idempotency-Key: k1
+    CP->>BD: chave k1 já existe?
+    BD-->>CP: não
+    CP->>CL: buscarPessoa(1)
+    CL->>CAD: GET /api/pessoas/1
+    CAD-->>CL: 200 {nome, ativo: true}
+    CP->>CL: buscarCategoria(1)
+    CL->>CAD: GET /api/categorias/1
+    CAD-->>CL: 200
+    CP->>BD: INSERT conta + INSERT chave k1<br/>(mesma transação)
+    CP-->>U: 201 Created
+
+    Note over U,CP: a resposta se perde e o usuário repete
+    U->>CP: POST /api/contas-pagar<br/>Idempotency-Key: k1
+    CP->>BD: chave k1 já existe?
+    BD-->>CP: sim, conta 7
+    CP-->>U: 200 OK, mesma conta<br/>Idempotency-Replayed: true
+
+    Note over CAD: cadastro-service cai
+    U->>CP: POST /api/contas-pagar/7/pagar
+    CP->>BD: conta 7 (regras locais: não paga, não cancelada)
+    CP->>CL: buscarFormaPagamento(2)
+    CL-xCAD: GET /api/formas-pagamento/2
+    Note over CL: conexão recusada ou<br/>3 s sem resposta
+    CL-->>CP: ServicoIndisponivelException
+    CP-->>U: 503 Service Unavailable<br/>(nada foi gravado)
+
+    U->>CP: GET /api/contas-pagar/7
+    CP->>BD: SELECT conta 7
+    CP-->>U: 200 OK (nome vem da cópia gravada)
+```
+
+### Diagrama de Sequência — relatório com um serviço fora do ar
+
+```mermaid
+sequenceDiagram
+    actor U as Usuário
+    participant R as relatorio-service
+    participant CP as contas-pagar-service
+    participant CR as contas-receber-service
+
+    U->>R: GET /api/relatorios/resumo
+    R->>CP: GET /api/contas-pagar/totais
+    CP-->>R: 200 totais
+    R-xCR: GET /api/contas-receber/totais
+    Note over R: falha registrada no log,<br/>serviço anotado como indisponível
+    R-->>U: 200 completo=false<br/>indisponiveis=[contas-receber-service]<br/>saldos nulos
 ```

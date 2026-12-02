@@ -1,0 +1,226 @@
+
+==============================================================================
+03 - Operacoes repetidas e o cabecalho Idempotency-Key
+==============================================================================
+
+# Criar uma conta com uma chave.
+
+$ curl -X POST http://localhost:8102/api/contas-pagar -H "Idempotency-Key: energia-2026-12" -H "Content-Type: application/json" -d '{"descricao":"Energia eletrica - dezembro","numeroDocumento":"NF-2212","fornecedorId":2,"categoriaId":2,"valor":845.10,"dataEmissao":"2026-12-01","dataVencimento":"2027-01-10"}'
+HTTP 201  (145 ms)
+{
+    "id": 7,
+    "descricao": "Energia eletrica - dezembro",
+    "numeroDocumento": "NF-2212",
+    "fornecedor": {
+        "id": 2,
+        "nome": "Energia Goias S/A"
+    },
+    "categoria": {
+        "id": 2,
+        "nome": "Energia eletrica"
+    },
+    "valor": 845.1,
+    "dataEmissao": "2026-12-01",
+    "dataVencimento": "2027-01-10",
+    "situacao": "ABERTA",
+    "dataCadastro": "2026-12-01T22:54:21.500651",
+    "dataAtualizacao": "2026-12-01T22:54:21.500651"
+}
+
+# O cliente nao recebeu a resposta e repete com a mesma chave: 200, mesma conta, e o aviso Idempotency-Replayed.
+
+$ curl -X POST http://localhost:8102/api/contas-pagar -H "Idempotency-Key: energia-2026-12" -H "Content-Type: application/json" -d '{"descricao":"Energia eletrica - dezembro","numeroDocumento":"NF-2212","fornecedorId":2,"categoriaId":2,"valor":845.10,"dataEmissao":"2026-12-01","dataVencimento":"2027-01-10"}'
+HTTP 200  (143 ms)
+Idempotency-Replayed: true
+{
+    "id": 7,
+    "descricao": "Energia eletrica - dezembro",
+    "numeroDocumento": "NF-2212",
+    "fornecedor": {
+        "id": 2,
+        "nome": "Energia Goias S/A"
+    },
+    "categoria": {
+        "id": 2,
+        "nome": "Energia eletrica"
+    },
+    "valor": 845.1,
+    "dataEmissao": "2026-12-01",
+    "dataVencimento": "2027-01-10",
+    "situacao": "ABERTA",
+    "dataCadastro": "2026-12-01T22:54:21.500651",
+    "dataAtualizacao": "2026-12-01T22:54:21.500651"
+}
+
+# Prova: o fornecedor 2 tem 3 contas (2 da carga + 1 nova), e nao 4.
+
+$ curl -X GET http://localhost:8102/api/contas-pagar?fornecedorId=2
+HTTP 200  (150 ms)
+{
+    "content": [
+        {
+            "id": 3,
+            "descricao": "Energia eletrica - outubro",
+            "numeroDocumento": "NF-2210",
+            "fornecedor": {
+                "id": 2,
+                "nome": "Energia Goias S/A"
+            },
+            "categoria": {
+                "id": 2,
+                "nome": "Energia eletrica"
+            },
+            "valor": 830.5,
+            "dataEmissao": "2026-10-05",
+            "dataVencimento": "2026-10-25",
+            "situacao": "VENCIDA",
+            "observacao": "Em atraso",
+            "dataCadastro": "2026-12-01T22:52:53.446339"
+        },
+        {
+            "id": 2,
+            "descricao": "Energia eletrica - novembro",
+            "numeroDocumento": "NF-2211",
+            "fornecedor": {
+                "id": 2,
+                "nome": "Energia Goias S/A"
+            },
+            "categoria": {
+                "id": 2,
+                "nome": "Energia eletrica"
+            },
+            "valor": 812.4,
+            "dataEmissao": "2026-12-01",
+            "dataVencimento": "2026-12-26",
+            "situacao": "ABERTA",
+            "dataCadastro": "2026-12-01T22:52:53.446339"
+        },
+        {
+            "id": 7,
+            "descricao": "Energia eletrica - dezembro",
+            "numeroDocumento": "NF-2212",
+            "fornecedor": {
+                "id": 2,
+                "nome": "Energia Goias S/A"
+            },
+            "categoria": {
+                "id": 2,
+                "nome": "Energia eletrica"
+            },
+            "valor": 845.1,
+            "dataEmissao": "2026-12-01",
+            "dataVencimento": "2027-01-10",
+            "situacao": "ABERTA",
+            "dataCadastro": "2026-12-01T22:54:21.500651",
+            "dataAtualizacao": "2026-12-01T22:54:21.500651"
+        }
+    ],
+    "pageable": {
+        "pageNumber": 0,
+        "pageSize": 20,
+        "sort": {
+            "empty": false,
+            "sorted": true,
+            "unsorted": false
+        },
+        "offset": 0,
+        "paged": true,
+        "unpaged": false
+    },
+    "last": true,
+    "totalPages": 1,
+    "totalElements": 3,
+    "first": true,
+    "size": 20,
+    "number": 0,
+    "numberOfElements": 3,
+    "sort": {
+        "empty": false,
+        "sorted": true,
+        "unsorted": false
+    },
+    "empty": false
+}
+
+# Pagar com chave, e repetir com a mesma chave: 200 nas duas, sem erro e sem segundo pagamento.
+
+$ curl -X POST http://localhost:8102/api/contas-pagar/7/pagar -H "Idempotency-Key: pagamento-nf-2212" -H "Content-Type: application/json" -d '{"dataPagamento":"2026-12-01","valorPago":845.10,"formaPagamentoId":3}'
+HTTP 200  (157 ms)
+{
+    "id": 7,
+    "descricao": "Energia eletrica - dezembro",
+    "numeroDocumento": "NF-2212",
+    "fornecedor": {
+        "id": 2,
+        "nome": "Energia Goias S/A"
+    },
+    "categoria": {
+        "id": 2,
+        "nome": "Energia eletrica"
+    },
+    "valor": 845.1,
+    "dataEmissao": "2026-12-01",
+    "dataVencimento": "2027-01-10",
+    "dataPagamento": "2026-12-01",
+    "valorPago": 845.1,
+    "formaPagamento": {
+        "id": 3,
+        "nome": "Boleto bancario"
+    },
+    "situacao": "PAGA",
+    "dataCadastro": "2026-12-01T22:54:21.500651",
+    "dataAtualizacao": "2026-12-01T22:54:23.053932"
+}
+
+$ curl -X POST http://localhost:8102/api/contas-pagar/7/pagar -H "Idempotency-Key: pagamento-nf-2212" -H "Content-Type: application/json" -d '{"dataPagamento":"2026-12-01","valorPago":845.10,"formaPagamentoId":3}'
+HTTP 200  (152 ms)
+Idempotency-Replayed: true
+{
+    "id": 7,
+    "descricao": "Energia eletrica - dezembro",
+    "numeroDocumento": "NF-2212",
+    "fornecedor": {
+        "id": 2,
+        "nome": "Energia Goias S/A"
+    },
+    "categoria": {
+        "id": 2,
+        "nome": "Energia eletrica"
+    },
+    "valor": 845.1,
+    "dataEmissao": "2026-12-01",
+    "dataVencimento": "2027-01-10",
+    "dataPagamento": "2026-12-01",
+    "valorPago": 845.1,
+    "formaPagamento": {
+        "id": 3,
+        "nome": "Boleto bancario"
+    },
+    "situacao": "PAGA",
+    "dataCadastro": "2026-12-01T22:54:21.500651",
+    "dataAtualizacao": "2026-12-01T22:54:23.053932"
+}
+
+# Sem chave, a repeticao continua barrada pela regra de negocio, como no monolito: 409.
+
+$ curl -X POST http://localhost:8102/api/contas-pagar/7/pagar -H "Content-Type: application/json" -d '{"dataPagamento":"2026-12-01","valorPago":845.10,"formaPagamentoId":3}'
+HTTP 409  (121 ms)
+{
+    "momento": "2026-12-01T22:54:24.0313424",
+    "status": 409,
+    "erro": "Conflict",
+    "mensagem": "A conta ja foi paga em 2026-12-01.",
+    "caminho": "/api/contas-pagar/7/pagar"
+}
+
+# A mesma chave usada para pagar outra conta e recusada: 409.
+
+$ curl -X POST http://localhost:8102/api/contas-pagar/1/pagar -H "Idempotency-Key: pagamento-nf-2212" -H "Content-Type: application/json" -d '{"dataPagamento":"2026-12-01","valorPago":450.00,"formaPagamentoId":3}'
+HTTP 409  (144 ms)
+{
+    "momento": "2026-12-01T22:54:24.5218486",
+    "status": 409,
+    "erro": "Conflict",
+    "mensagem": "A chave pagamento-nf-2212 ja foi usada em outra operacao.",
+    "caminho": "/api/contas-pagar/1/pagar"
+}

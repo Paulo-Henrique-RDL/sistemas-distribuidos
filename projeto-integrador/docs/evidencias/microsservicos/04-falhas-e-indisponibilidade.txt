@@ -1,0 +1,367 @@
+
+==============================================================================
+04 - Falhas: um servico fora do ar
+==============================================================================
+
+>>> servico da porta 8101 DESLIGADO (processo 15484 encerrado)
+
+# Criar conta precisa do cadastro: 503, rapido, e nada e gravado.
+
+$ curl -X POST http://localhost:8102/api/contas-pagar -H "Content-Type: application/json" -d '{"descricao":"Teste sem cadastro","fornecedorId":1,"categoriaId":1,"valor":10.00,"dataEmissao":"2026-12-01","dataVencimento":"2026-12-30"}'
+HTTP 503  (144 ms)
+{
+    "momento": "2026-12-01T22:54:45.5027914",
+    "status": 503,
+    "erro": "Service Unavailable",
+    "mensagem": "O servico cadastro-service nao respondeu. Tente novamente em instantes.",
+    "caminho": "/api/contas-pagar"
+}
+
+# Pagar tambem precisa (a forma de pagamento e confirmada no cadastro): 503, e a conta continua ABERTA.
+
+$ curl -X POST http://localhost:8102/api/contas-pagar/1/pagar -H "Content-Type: application/json" -d '{"dataPagamento":"2026-12-01","valorPago":450.00,"formaPagamentoId":2}'
+HTTP 503  (166 ms)
+{
+    "momento": "2026-12-01T22:54:45.98952",
+    "status": 503,
+    "erro": "Service Unavailable",
+    "mensagem": "O servico cadastro-service nao respondeu. Tente novamente em instantes.",
+    "caminho": "/api/contas-pagar/1/pagar"
+}
+
+$ curl -X GET http://localhost:8102/api/contas-pagar/1
+HTTP 200  (148 ms)
+{
+    "id": 1,
+    "descricao": "Compra de papel A4 e toner",
+    "numeroDocumento": "NF-1001",
+    "fornecedor": {
+        "id": 1,
+        "nome": "Papelaria Central Ltda"
+    },
+    "categoria": {
+        "id": 1,
+        "nome": "Material de escritorio"
+    },
+    "valor": 450.0,
+    "dataEmissao": "2026-11-20",
+    "dataVencimento": "2026-12-20",
+    "situacao": "ABERTA",
+    "observacao": "Pedido mensal",
+    "dataCadastro": "2026-12-01T22:52:53.446339"
+}
+
+# Consultar nao precisa: os nomes estao gravados na conta. A falha de uma parte so afeta o que depende dela.
+
+$ curl -X GET http://localhost:8103/api/contas-receber?situacao=ABERTA
+HTTP 200  (152 ms)
+{
+    "content": [
+        {
+            "id": 2,
+            "descricao": "Servico de manutencao",
+            "numeroDocumento": "NF-2002",
+            "cliente": {
+                "id": 4,
+                "nome": "Jose Carlos da Silva"
+            },
+            "categoria": {
+                "id": 4,
+                "nome": "Prestacao de servicos"
+            },
+            "valor": 680.0,
+            "dataEmissao": "2026-11-15",
+            "dataVencimento": "2026-12-15",
+            "situacao": "ABERTA",
+            "dataCadastro": "2026-12-01T22:52:53.447338"
+        },
+        {
+            "id": 1,
+            "descricao": "Venda de suprimentos",
+            "numeroDocumento": "NF-2001",
+            "cliente": {
+                "id": 3,
+                "nome": "Mercado Bom Preco"
+            },
+            "categoria": {
+                "id": 3,
+                "nome": "Vendas de produtos"
+            },
+            "valor": 1250.0,
+            "dataEmissao": "2026-11-25",
+            "dataVencimento": "2026-12-28",
+            "situacao": "ABERTA",
+            "dataCadastro": "2026-12-01T22:52:53.447338"
+        }
+    ],
+    "pageable": {
+        "pageNumber": 0,
+        "pageSize": 20,
+        "sort": {
+            "empty": false,
+            "sorted": true,
+            "unsorted": false
+        },
+        "offset": 0,
+        "paged": true,
+        "unpaged": false
+    },
+    "last": true,
+    "totalElements": 2,
+    "totalPages": 1,
+    "first": true,
+    "size": 20,
+    "number": 0,
+    "numberOfElements": 2,
+    "sort": {
+        "empty": false,
+        "sorted": true,
+        "unsorted": false
+    },
+    "empty": false
+}
+
+# O relatorio tambem nao depende do cadastro: continua completo.
+
+$ curl -X GET http://localhost:8104/api/relatorios/resumo
+HTTP 200  (163 ms)
+{
+    "completo": true,
+    "indisponiveis": [],
+    "contasPagar": {
+        "porSituacao": [
+            {
+                "situacao": "ABERTA",
+                "quantidade": 2,
+                "valor": 1262.4
+            },
+            {
+                "situacao": "PAGA",
+                "quantidade": 3,
+                "valor": 3055.1
+            },
+            {
+                "situacao": "VENCIDA",
+                "quantidade": 1,
+                "valor": 830.5
+            },
+            {
+                "situacao": "CANCELADA",
+                "quantidade": 1,
+                "valor": 150.0
+            }
+        ],
+        "totalEmAberto": 1262.4,
+        "totalVencido": 830.5,
+        "totalQuitado": 3055.1
+    },
+    "contasReceber": {
+        "porSituacao": [
+            {
+                "situacao": "ABERTA",
+                "quantidade": 2,
+                "valor": 1930.0
+            },
+            {
+                "situacao": "RECEBIDA",
+                "quantidade": 2,
+                "valor": 2675.0
+            },
+            {
+                "situacao": "VENCIDA",
+                "quantidade": 1,
+                "valor": 430.0
+            },
+            {
+                "situacao": "CANCELADA",
+                "quantidade": 1,
+                "valor": 199.9
+            }
+        ],
+        "totalEmAberto": 1930.0,
+        "totalVencido": 430.0,
+        "totalQuitado": 2675.0
+    },
+    "saldoRealizado": -380.1,
+    "saldoPrevisto": 267.1
+}
+
+>>> servico da porta 8103 DESLIGADO (processo 11584 encerrado)
+
+# Com o contas-receber fora, o relatorio devolve o lado que respondeu, avisa o que faltou e nao inventa saldo.
+
+$ curl -X GET http://localhost:8104/api/relatorios/resumo
+HTTP 200  (152 ms)
+{
+    "completo": false,
+    "indisponiveis": [
+        "contas-receber-service"
+    ],
+    "contasPagar": {
+        "porSituacao": [
+            {
+                "situacao": "ABERTA",
+                "quantidade": 2,
+                "valor": 1262.4
+            },
+            {
+                "situacao": "PAGA",
+                "quantidade": 3,
+                "valor": 3055.1
+            },
+            {
+                "situacao": "VENCIDA",
+                "quantidade": 1,
+                "valor": 830.5
+            },
+            {
+                "situacao": "CANCELADA",
+                "quantidade": 1,
+                "valor": 150.0
+            }
+        ],
+        "totalEmAberto": 1262.4,
+        "totalVencido": 830.5,
+        "totalQuitado": 3055.1
+    }
+}
+
+>>> servico da porta 8102 DESLIGADO (processo 8624 encerrado)
+
+# Com os dois servicos de contas fora, nao ha relatorio possivel: 503.
+
+$ curl -X GET http://localhost:8104/api/relatorios/resumo
+HTTP 503  (183 ms)
+{
+    "momento": "2026-12-01T22:54:53.2094015",
+    "status": 503,
+    "erro": "Service Unavailable",
+    "mensagem": "Os servicos contas-pagar-service e contas-receber-service nao responderam. Tente novamente em instantes.",
+    "caminho": "/api/relatorios/resumo"
+}
+
+==============================================================================
+Religando os servicos
+==============================================================================
+
+>>> cadastro-service LIGADO de novo na porta 8101
+
+>>> contas-pagar-service LIGADO de novo na porta 8102
+
+>>> contas-receber-service LIGADO de novo na porta 8103
+
+# Os dados sobreviveram ao reinicio: cada banco e um arquivo em disco. A conta criada com chave antes da queda continua la.
+
+$ curl -X GET http://localhost:8102/api/contas-pagar/7
+HTTP 200  (265 ms)
+{
+    "id": 7,
+    "descricao": "Energia eletrica - dezembro",
+    "numeroDocumento": "NF-2212",
+    "fornecedor": {
+        "id": 2,
+        "nome": "Energia Goias S/A"
+    },
+    "categoria": {
+        "id": 2,
+        "nome": "Energia eletrica"
+    },
+    "valor": 845.1,
+    "dataEmissao": "2026-12-01",
+    "dataVencimento": "2027-01-10",
+    "dataPagamento": "2026-12-01",
+    "valorPago": 845.1,
+    "formaPagamento": {
+        "id": 3,
+        "nome": "Boleto bancario"
+    },
+    "situacao": "PAGA",
+    "dataCadastro": "2026-12-01T22:54:21.500651",
+    "dataAtualizacao": "2026-12-01T22:54:23.053932"
+}
+
+# Com o cadastro de volta, criar conta volta a funcionar.
+
+$ curl -X POST http://localhost:8102/api/contas-pagar -H "Content-Type: application/json" -d '{"descricao":"Toner para impressora","fornecedorId":1,"categoriaId":1,"valor":380.00,"dataEmissao":"2026-12-01","dataVencimento":"2026-12-22"}'
+HTTP 201  (511 ms)
+{
+    "id": 33,
+    "descricao": "Toner para impressora",
+    "fornecedor": {
+        "id": 1,
+        "nome": "Papelaria Central Ltda"
+    },
+    "categoria": {
+        "id": 1,
+        "nome": "Material de escritorio"
+    },
+    "valor": 380.0,
+    "dataEmissao": "2026-12-01",
+    "dataVencimento": "2026-12-22",
+    "situacao": "ABERTA",
+    "dataCadastro": "2026-12-01T22:56:03.037978",
+    "dataAtualizacao": "2026-12-01T22:56:03.037978"
+}
+
+$ curl -X GET http://localhost:8104/api/relatorios/resumo
+HTTP 200  (406 ms)
+{
+    "completo": true,
+    "indisponiveis": [],
+    "contasPagar": {
+        "porSituacao": [
+            {
+                "situacao": "ABERTA",
+                "quantidade": 3,
+                "valor": 1642.4
+            },
+            {
+                "situacao": "PAGA",
+                "quantidade": 3,
+                "valor": 3055.1
+            },
+            {
+                "situacao": "VENCIDA",
+                "quantidade": 1,
+                "valor": 830.5
+            },
+            {
+                "situacao": "CANCELADA",
+                "quantidade": 1,
+                "valor": 150.0
+            }
+        ],
+        "totalEmAberto": 1642.4,
+        "totalVencido": 830.5,
+        "totalQuitado": 3055.1
+    },
+    "contasReceber": {
+        "porSituacao": [
+            {
+                "situacao": "ABERTA",
+                "quantidade": 2,
+                "valor": 1930.0
+            },
+            {
+                "situacao": "RECEBIDA",
+                "quantidade": 2,
+                "valor": 2675.0
+            },
+            {
+                "situacao": "VENCIDA",
+                "quantidade": 1,
+                "valor": 430.0
+            },
+            {
+                "situacao": "CANCELADA",
+                "quantidade": 1,
+                "valor": 199.9
+            }
+        ],
+        "totalEmAberto": 1930.0,
+        "totalVencido": 430.0,
+        "totalQuitado": 2675.0
+    },
+    "saldoRealizado": -380.1,
+    "saldoPrevisto": -112.9
+}

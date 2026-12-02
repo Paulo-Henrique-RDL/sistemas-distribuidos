@@ -173,8 +173,9 @@ Execução, testes e relatório em [`atv4-config-server/README.md`](atv4-config-
 ## Projeto Integrador — Contas a pagar e a receber
 
 Sistema de controle financeiro em Spring Boot, construído em duas etapas: a
-aplicação monolítica, entregue, e a decomposição em microsserviços, da segunda
-etapa da disciplina.
+aplicação monolítica, em `monolito/`, e a mesma aplicação decomposta em quatro
+microsserviços, em `microsservicos/` — cadastros, contas a pagar, contas a
+receber e relatórios, cada um com seu processo e seu banco.
 
 Documentação, diagramas e instruções em
 [`projeto-integrador/README.md`](projeto-integrador/README.md).

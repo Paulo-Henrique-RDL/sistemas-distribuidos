@@ -1,0 +1,342 @@
+
+==============================================================================
+01 - Servicos no ar e cadastros (cadastro-service, porta 8101)
+==============================================================================
+
+# Cada servico responde no proprio endereco de saude.
+
+$ curl -X GET http://localhost:8101/actuator/health
+HTTP 200  (187 ms)
+{
+    "status": "UP"
+}
+
+$ curl -X GET http://localhost:8102/actuator/health
+HTTP 200  (153 ms)
+{
+    "status": "UP"
+}
+
+$ curl -X GET http://localhost:8103/actuator/health
+HTTP 200  (150 ms)
+{
+    "status": "UP"
+}
+
+$ curl -X GET http://localhost:8104/actuator/health
+HTTP 200  (168 ms)
+{
+    "status": "UP"
+}
+
+# Pessoas carregadas pelo Flyway (V2__popular_cadastro.sql).
+
+$ curl -X GET http://localhost:8101/api/pessoas?size=5
+HTTP 200  (435 ms)
+{
+    "content": [
+        {
+            "id": 2,
+            "nome": "Energia Goias S/A",
+            "documento": "23.456.789/0001-01",
+            "tipo": "FORNECEDOR",
+            "email": "atendimento@energia.com.br",
+            "telefone": "0800 123-4567",
+            "ativo": true
+        },
+        {
+            "id": 4,
+            "nome": "Jose Carlos da Silva",
+            "documento": "123.456.789-00",
+            "tipo": "CLIENTE",
+            "email": "jose.silva@email.com",
+            "telefone": "64 99888-1234",
+            "ativo": true
+        },
+        {
+            "id": 3,
+            "nome": "Mercado Bom Preco",
+            "documento": "98.765.432/0001-10",
+            "tipo": "CLIENTE",
+            "email": "financeiro@bompreco.com.br",
+            "telefone": "64 3222-5000",
+            "ativo": true
+        },
+        {
+            "id": 1,
+            "nome": "Papelaria Central Ltda",
+            "documento": "12.345.678/0001-90",
+            "tipo": "FORNECEDOR",
+            "email": "contato@papelaria.com.br",
+            "telefone": "64 3333-1000",
+            "ativo": true
+        },
+        {
+            "id": 5,
+            "nome": "Transportadora Rapida",
+            "documento": "34.567.890/0001-12",
+            "tipo": "AMBOS",
+            "email": "contato@rapida.com.br",
+            "telefone": "64 3444-2000",
+            "ativo": true
+        }
+    ],
+    "pageable": {
+        "pageNumber": 0,
+        "pageSize": 5,
+        "sort": {
+            "empty": false,
+            "sorted": true,
+            "unsorted": false
+        },
+        "offset": 0,
+        "paged": true,
+        "unpaged": false
+    },
+    "last": true,
+    "totalPages": 1,
+    "totalElements": 5,
+    "first": true,
+    "size": 5,
+    "number": 0,
+    "numberOfElements": 5,
+    "sort": {
+        "empty": false,
+        "sorted": true,
+        "unsorted": false
+    },
+    "empty": false
+}
+
+# Cadastro de um fornecedor novo.
+
+$ curl -X POST http://localhost:8101/api/pessoas -H "Content-Type: application/json" -d '{"nome":"Grafica Nova Era","documento":"45.678.901/0001-23","tipo":"FORNECEDOR","email":"contato@novaera.com.br"}'
+HTTP 201  (377 ms)
+{
+    "id": 6,
+    "nome": "Grafica Nova Era",
+    "documento": "45.678.901/0001-23",
+    "tipo": "FORNECEDOR",
+    "email": "contato@novaera.com.br",
+    "ativo": true
+}
+
+# OPERACAO DUPLICADA: o mesmo documento de novo e recusado.
+
+$ curl -X POST http://localhost:8101/api/pessoas -H "Content-Type: application/json" -d '{"nome":"Grafica Nova Era","documento":"45.678.901/0001-23","tipo":"FORNECEDOR"}'
+HTTP 409  (133 ms)
+{
+    "momento": "2026-12-01T22:54:13.1073975",
+    "status": 409,
+    "erro": "Conflict",
+    "mensagem": "Ja existe pessoa cadastrada com o documento 45.678.901/0001-23.",
+    "caminho": "/api/pessoas"
+}
+
+# Validacao: nome vazio e e-mail invalido voltam juntos, campo a campo.
+
+$ curl -X POST http://localhost:8101/api/pessoas -H "Content-Type: application/json" -d '{"nome":"","documento":"1","tipo":"CLIENTE","email":"x"}'
+HTTP 400  (138 ms)
+{
+    "momento": "2026-12-01T22:54:13.6096867",
+    "status": 400,
+    "erro": "Bad Request",
+    "mensagem": "Dados invalidos. Verifique os campos informados.",
+    "caminho": "/api/pessoas",
+    "campos": [
+        {
+            "campo": "email",
+            "mensagem": "E-mail invalido"
+        },
+        {
+            "campo": "nome",
+            "mensagem": "O nome e obrigatorio"
+        }
+    ]
+}
+
+# Contas a pagar carregadas no contas-pagar-service. A de outubro esta gravada como ABERTA e aparece como VENCIDA.
+
+$ curl -X GET http://localhost:8102/api/contas-pagar?size=10
+HTTP 200  (343 ms)
+{
+    "content": [
+        {
+            "id": 4,
+            "descricao": "Frete de mercadorias",
+            "numeroDocumento": "CTE-553",
+            "fornecedor": {
+                "id": 5,
+                "nome": "Transportadora Rapida"
+            },
+            "categoria": {
+                "id": 5,
+                "nome": "Fretes e transportes"
+            },
+            "valor": 320.0,
+            "dataEmissao": "2026-09-10",
+            "dataVencimento": "2026-09-30",
+            "dataPagamento": "2026-09-28",
+            "valorPago": 320.0,
+            "formaPagamento": {
+                "id": 2,
+                "nome": "PIX"
+            },
+            "situacao": "PAGA",
+            "observacao": "Pago via PIX",
+            "dataCadastro": "2026-12-01T22:52:53.446339"
+        },
+        {
+            "id": 5,
+            "descricao": "Compra cancelada",
+            "fornecedor": {
+                "id": 1,
+                "nome": "Papelaria Central Ltda"
+            },
+            "categoria": {
+                "id": 1,
+                "nome": "Material de escritorio"
+            },
+            "valor": 150.0,
+            "dataEmissao": "2026-09-15",
+            "dataVencimento": "2026-10-15",
+            "situacao": "CANCELADA",
+            "observacao": "Pedido cancelado",
+            "dataCadastro": "2026-12-01T22:52:53.446339"
+        },
+        {
+            "id": 3,
+            "descricao": "Energia eletrica - outubro",
+            "numeroDocumento": "NF-2210",
+            "fornecedor": {
+                "id": 2,
+                "nome": "Energia Goias S/A"
+            },
+            "categoria": {
+                "id": 2,
+                "nome": "Energia eletrica"
+            },
+            "valor": 830.5,
+            "dataEmissao": "2026-10-05",
+            "dataVencimento": "2026-10-25",
+            "situacao": "VENCIDA",
+            "observacao": "Em atraso",
+            "dataCadastro": "2026-12-01T22:52:53.446339"
+        },
+        {
+            "id": 1,
+            "descricao": "Compra de papel A4 e toner",
+            "numeroDocumento": "NF-1001",
+            "fornecedor": {
+                "id": 1,
+                "nome": "Papelaria Central Ltda"
+            },
+            "categoria": {
+                "id": 1,
+                "nome": "Material de escritorio"
+            },
+            "valor": 450.0,
+            "dataEmissao": "2026-11-20",
+            "dataVencimento": "2026-12-20",
+            "situacao": "ABERTA",
+            "observacao": "Pedido mensal",
+            "dataCadastro": "2026-12-01T22:52:53.446339"
+        },
+        {
+            "id": 2,
+            "descricao": "Energia eletrica - novembro",
+            "numeroDocumento": "NF-2211",
+            "fornecedor": {
+                "id": 2,
+                "nome": "Energia Goias S/A"
+            },
+            "categoria": {
+                "id": 2,
+                "nome": "Energia eletrica"
+            },
+            "valor": 812.4,
+            "dataEmissao": "2026-12-01",
+            "dataVencimento": "2026-12-26",
+            "situacao": "ABERTA",
+            "dataCadastro": "2026-12-01T22:52:53.446339"
+        }
+    ],
+    "pageable": {
+        "pageNumber": 0,
+        "pageSize": 10,
+        "sort": {
+            "empty": false,
+            "sorted": true,
+            "unsorted": false
+        },
+        "offset": 0,
+        "paged": true,
+        "unpaged": false
+    },
+    "last": true,
+    "totalPages": 1,
+    "totalElements": 5,
+    "first": true,
+    "size": 10,
+    "number": 0,
+    "numberOfElements": 5,
+    "sort": {
+        "empty": false,
+        "sorted": true,
+        "unsorted": false
+    },
+    "empty": false
+}
+
+# Consulta por situacao no contas-receber-service.
+
+$ curl -X GET http://localhost:8103/api/contas-receber?situacao=VENCIDA
+HTTP 200  (365 ms)
+{
+    "content": [
+        {
+            "id": 3,
+            "descricao": "Venda de agosto",
+            "numeroDocumento": "NF-1990",
+            "cliente": {
+                "id": 3,
+                "nome": "Mercado Bom Preco"
+            },
+            "categoria": {
+                "id": 3,
+                "nome": "Vendas de produtos"
+            },
+            "valor": 430.0,
+            "dataEmissao": "2026-08-10",
+            "dataVencimento": "2026-09-10",
+            "situacao": "VENCIDA",
+            "observacao": "Cliente notificado",
+            "dataCadastro": "2026-12-01T22:52:53.447338"
+        }
+    ],
+    "pageable": {
+        "pageNumber": 0,
+        "pageSize": 20,
+        "sort": {
+            "empty": false,
+            "sorted": true,
+            "unsorted": false
+        },
+        "offset": 0,
+        "paged": true,
+        "unpaged": false
+    },
+    "last": true,
+    "totalElements": 1,
+    "totalPages": 1,
+    "first": true,
+    "size": 20,
+    "number": 0,
+    "numberOfElements": 1,
+    "sort": {
+        "empty": false,
+        "sorted": true,
+        "unsorted": false
+    },
+    "empty": false
+}

@@ -2,7 +2,7 @@
 
 Projeto Integrador da disciplina de Sistemas Distribuídos. Sistema de controle financeiro construído em duas etapas: primeiro como **aplicação monolítica**, depois decomposto em **microsserviços**.
 
-Este repositório contém a **etapa monolítica**.
+Este repositório contém **as duas versões**: a monolítica, em [`monolito/`](monolito/), e a de microsserviços, em [`microsservicos/`](microsservicos/). As duas implementam as mesmas regras de negócio e expõem as mesmas rotas.
 
 > **Integrante:** Paulo Henrique Rodrigues de Lima
 
@@ -11,7 +11,7 @@ Este repositório contém a **etapa monolítica**.
 - **JDK 21 ou superior** — confira com `java -version`
 - Nada além disso: o Maven vem embutido no projeto (Maven Wrapper) e o banco H2 não precisa de instalação
 
-## Como executar
+## Como executar a versão monolítica
 
 ```sh
 cd monolito
@@ -74,6 +74,59 @@ cd monolito
 
 São 32 testes cobrindo regras de negócio, endpoints, integração com o banco, entradas inválidas, situações de erro e operações duplicadas.
 
+## Como executar a versão de microsserviços
+
+São quatro serviços, cada um com seu processo, sua porta e — exceto o relatório — seu próprio banco:
+
+| Serviço | Porta | Responsabilidade | Depende de |
+| --- | --- | --- | --- |
+| `cadastro-service` | 8101 | pessoas, categorias e formas de pagamento | — |
+| `contas-pagar-service` | 8102 | contas a pagar e pagamento | cadastro |
+| `contas-receber-service` | 8103 | contas a receber e recebimento | cadastro |
+| `relatorio-service` | 8104 | resumo financeiro (sem banco) | contas a pagar e a receber |
+
+Ligue cada um em um terminal, **nesta ordem**, a partir da pasta `microsservicos`:
+
+```sh
+cd microsservicos
+./mvnw -f cadastro-service spring-boot:run         # terminal 1
+./mvnw -f contas-pagar-service spring-boot:run     # terminal 2
+./mvnw -f contas-receber-service spring-boot:run   # terminal 3
+./mvnw -f relatorio-service spring-boot:run        # terminal 4
+```
+
+Os bancos são criados pelo Flyway na primeira execução, **já com dados de exemplo**. Para conferir: `http://localhost:8101/actuator/health` (e 8102, 8103, 8104).
+
+### Experimentando
+
+```sh
+# lançar uma conta: o contas-pagar-service confirma fornecedor e categoria no cadastro-service
+curl -X POST http://localhost:8102/api/contas-pagar \
+  -H "Content-Type: application/json" \
+  -d '{"descricao":"Toner","fornecedorId":1,"categoriaId":1,
+       "valor":380.00,"dataEmissao":"2026-12-01","dataVencimento":"2026-12-22"}'
+
+# repetir com segurança: a mesma Idempotency-Key devolve a mesma conta, sem criar outra
+curl -X POST http://localhost:8102/api/contas-pagar \
+  -H "Idempotency-Key: toner-dez" -H "Content-Type: application/json" \
+  -d '{"descricao":"Toner","fornecedorId":1,"categoriaId":1,
+       "valor":380.00,"dataEmissao":"2026-12-01","dataVencimento":"2026-12-22"}'
+
+# resumo financeiro: o relatorio-service junta os totais dos dois servicos de contas
+curl http://localhost:8104/api/relatorios/resumo
+```
+
+Desligue o `cadastro-service` (Ctrl+C) e repita o primeiro comando: a resposta é **503**, e consultar contas continua funcionando. Desligue um serviço de contas e o relatório responde **parcial**, avisando qual faltou.
+
+### Testes
+
+```sh
+cd microsservicos
+./mvnw -f contas-pagar-service test     # e os outros três
+```
+
+São 90 testes, incluindo comunicação real por HTTP, serviço fora do ar, tempo de espera esgotado e operações repetidas. Nenhum serviço precisa estar ligado para rodá-los.
+
 ## Endpoints
 
 | Recurso | Rotas |
@@ -83,6 +136,8 @@ São 32 testes cobrindo regras de negócio, endpoints, integração com o banco,
 | Formas de pagamento | `/api/formas-pagamento` — mesmas operações |
 | Contas a pagar | `/api/contas-pagar` + `POST /{id}/pagar` e `POST /{id}/cancelar` |
 | Contas a receber | `/api/contas-receber` + `POST /{id}/receber` e `POST /{id}/cancelar` |
+| Totais *(microsserviços)* | `GET /api/contas-pagar/totais` e `GET /api/contas-receber/totais` |
+| Relatório *(microsserviços)* | `GET /api/relatorios/resumo?de=&ate=` |
 
 Consultas por período e situação:
 
@@ -98,7 +153,7 @@ A descrição completa das APIs, com corpo de requisição e códigos de respost
 
 ```
 contas-pagar-receber/
-├── monolito/          aplicação Spring Boot
+├── monolito/          versão monolítica: uma aplicação Spring Boot
 │   └── src/main/java/br/edu/ifgoiano/contas/
 │       ├── modelo/        entidades e enums
 │       ├── repositorio/   acesso a dados
@@ -106,14 +161,21 @@ contas-pagar-receber/
 │       ├── controlador/   endpoints REST
 │       ├── dto/           objetos de transferência
 │       └── excecao/       exceções e tratamento de erros
+├── microsservicos/    versão distribuída: quatro aplicações Spring Boot
+│   ├── cadastro-service/
+│   ├── contas-pagar-service/      cada uma com controlador, servico, repositorio,
+│   ├── contas-receber-service/    modelo, dto, excecao e integracao
+│   └── relatorio-service/
 ├── docs/
-│   ├── documentacao.md    documentação e decisões arquiteturais
-│   └── evidencias/        saídas dos testes executados
+│   ├── documentacao.md    documentação e decisões arquiteturais das duas versões
+│   └── evidencias/        saídas dos testes (monolito e microsservicos/)
 └── scripts/
-    ├── schema.sql         estrutura do banco
-    └── carga-exemplo.sql  dados de exemplo (opcional)
+    ├── schema.sql         estrutura do banco do monolito
+    └── carga-exemplo.sql  dados de exemplo do monolito (opcional)
 ```
 
 ## Tecnologias
 
-Java 21, Spring Boot 3.5.3 (Web, Data JPA, Validation), Hibernate, banco H2 em arquivo, JUnit 5 e MockMvc.
+Java 21, Spring Boot 3.5.3 (Web, Data JPA, Validation, Actuator), Hibernate, banco H2 em arquivo, JUnit 5 e MockMvc.
+
+Na versão de microsserviços, também: `RestClient` para a comunicação entre serviços, Flyway para versionar os bancos e Mockito para simular serviços fora do ar nos testes. Os scripts de banco de cada serviço ficam em `src/main/resources/db/`.

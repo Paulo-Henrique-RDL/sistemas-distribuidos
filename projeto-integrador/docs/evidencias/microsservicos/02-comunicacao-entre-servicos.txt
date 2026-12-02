@@ -1,0 +1,250 @@
+
+==============================================================================
+02 - Comunicacao entre os servicos
+==============================================================================
+
+# Criar conta a pagar: o contas-pagar-service pergunta ao cadastro-service pelo fornecedor 6 e pela categoria 1, e grava o nome de cada um.
+
+$ curl -X POST http://localhost:8102/api/contas-pagar -H "Content-Type: application/json" -d '{"descricao":"Impressao de catalogos","numeroDocumento":"NF-3001","fornecedorId":6,"categoriaId":1,"valor":1890.00,"dataEmissao":"2026-12-01","dataVencimento":"2026-12-30"}'
+HTTP 201  (328 ms)
+{
+    "id": 6,
+    "descricao": "Impressao de catalogos",
+    "numeroDocumento": "NF-3001",
+    "fornecedor": {
+        "id": 6,
+        "nome": "Grafica Nova Era"
+    },
+    "categoria": {
+        "id": 1,
+        "nome": "Material de escritorio"
+    },
+    "valor": 1890.0,
+    "dataEmissao": "2026-12-01",
+    "dataVencimento": "2026-12-30",
+    "situacao": "ABERTA",
+    "dataCadastro": "2026-12-01T22:54:15.713423",
+    "dataAtualizacao": "2026-12-01T22:54:15.713423"
+}
+
+# Fornecedor inexistente: o 404 do cadastro-service e repassado como 404.
+
+$ curl -X POST http://localhost:8102/api/contas-pagar -H "Content-Type: application/json" -d '{"descricao":"Teste","fornecedorId":999,"categoriaId":1,"valor":10.00,"dataEmissao":"2026-12-01","dataVencimento":"2026-12-30"}'
+HTTP 404  (142 ms)
+{
+    "momento": "2026-12-01T22:54:16.2570541",
+    "status": 404,
+    "erro": "Not Found",
+    "mensagem": "Pessoa de id 999 nao encontrada(o).",
+    "caminho": "/api/contas-pagar"
+}
+
+# O fornecedor muda de nome no cadastro...
+
+$ curl -X PUT http://localhost:8101/api/pessoas/6 -H "Content-Type: application/json" -d '{"nome":"Grafica Nova Era Ltda","documento":"45.678.901/0001-23","tipo":"FORNECEDOR"}'
+HTTP 200  (161 ms)
+{
+    "id": 6,
+    "nome": "Grafica Nova Era Ltda",
+    "documento": "45.678.901/0001-23",
+    "tipo": "FORNECEDOR",
+    "ativo": true
+}
+
+# ...e a conta continua com o nome do momento do lancamento: a copia gravada nao muda, como uma nota fiscal antiga.
+
+$ curl -X GET http://localhost:8102/api/contas-pagar/6
+HTTP 200  (142 ms)
+{
+    "id": 6,
+    "descricao": "Impressao de catalogos",
+    "numeroDocumento": "NF-3001",
+    "fornecedor": {
+        "id": 6,
+        "nome": "Grafica Nova Era"
+    },
+    "categoria": {
+        "id": 1,
+        "nome": "Material de escritorio"
+    },
+    "valor": 1890.0,
+    "dataEmissao": "2026-12-01",
+    "dataVencimento": "2026-12-30",
+    "situacao": "ABERTA",
+    "dataCadastro": "2026-12-01T22:54:15.713423",
+    "dataAtualizacao": "2026-12-01T22:54:15.713423"
+}
+
+# Excluir a pessoa no cadastro e uma inativacao: ela continua existindo, com ativo=false.
+
+$ curl -X DELETE http://localhost:8101/api/pessoas/6
+HTTP 204  (120 ms)
+
+$ curl -X GET http://localhost:8101/api/pessoas/6
+HTTP 200  (135 ms)
+{
+    "id": 6,
+    "nome": "Grafica Nova Era Ltda",
+    "documento": "45.678.901/0001-23",
+    "tipo": "FORNECEDOR",
+    "ativo": false
+}
+
+# Nova conta para um fornecedor inativo e recusada com 409.
+
+$ curl -X POST http://localhost:8102/api/contas-pagar -H "Content-Type: application/json" -d '{"descricao":"Mais catalogos","fornecedorId":6,"categoriaId":1,"valor":500.00,"dataEmissao":"2026-12-01","dataVencimento":"2026-12-30"}'
+HTTP 409  (152 ms)
+{
+    "momento": "2026-12-01T22:54:18.5094228",
+    "status": 409,
+    "erro": "Conflict",
+    "mensagem": "O fornecedor Grafica Nova Era Ltda esta inativo(a) no cadastro.",
+    "caminho": "/api/contas-pagar"
+}
+
+# A conta antiga desse fornecedor ainda pode ser paga. A forma de pagamento 2 (PIX) tambem e confirmada no cadastro.
+
+$ curl -X POST http://localhost:8102/api/contas-pagar/6/pagar -H "Content-Type: application/json" -d '{"dataPagamento":"2026-12-01","valorPago":1890.00,"formaPagamentoId":2}'
+HTTP 200  (152 ms)
+{
+    "id": 6,
+    "descricao": "Impressao de catalogos",
+    "numeroDocumento": "NF-3001",
+    "fornecedor": {
+        "id": 6,
+        "nome": "Grafica Nova Era"
+    },
+    "categoria": {
+        "id": 1,
+        "nome": "Material de escritorio"
+    },
+    "valor": 1890.0,
+    "dataEmissao": "2026-12-01",
+    "dataVencimento": "2026-12-30",
+    "dataPagamento": "2026-12-01",
+    "valorPago": 1890.0,
+    "formaPagamento": {
+        "id": 2,
+        "nome": "PIX"
+    },
+    "situacao": "PAGA",
+    "dataCadastro": "2026-12-01T22:54:15.713423",
+    "dataAtualizacao": "2026-12-01T22:54:15.713423"
+}
+
+# Conta a receber, no outro servico, com o mesmo cadastro.
+
+$ curl -X POST http://localhost:8103/api/contas-receber -H "Content-Type: application/json" -d '{"descricao":"Venda de material grafico","numeroDocumento":"NF-5001","clienteId":3,"categoriaId":3,"valor":2400.00,"dataEmissao":"2026-12-01","dataVencimento":"2026-12-20"}'
+HTTP 201  (386 ms)
+{
+    "id": 6,
+    "descricao": "Venda de material grafico",
+    "numeroDocumento": "NF-5001",
+    "cliente": {
+        "id": 3,
+        "nome": "Mercado Bom Preco"
+    },
+    "categoria": {
+        "id": 3,
+        "nome": "Vendas de produtos"
+    },
+    "valor": 2400.0,
+    "dataEmissao": "2026-12-01",
+    "dataVencimento": "2026-12-20",
+    "situacao": "ABERTA",
+    "dataCadastro": "2026-12-01T22:54:19.763631",
+    "dataAtualizacao": "2026-12-01T22:54:19.763631"
+}
+
+$ curl -X POST http://localhost:8103/api/contas-receber/6/receber -H "Content-Type: application/json" -d '{"dataRecebimento":"2026-12-01","valorRecebido":2400.00,"formaRecebimentoId":2}'
+HTTP 200  (166 ms)
+{
+    "id": 6,
+    "descricao": "Venda de material grafico",
+    "numeroDocumento": "NF-5001",
+    "cliente": {
+        "id": 3,
+        "nome": "Mercado Bom Preco"
+    },
+    "categoria": {
+        "id": 3,
+        "nome": "Vendas de produtos"
+    },
+    "valor": 2400.0,
+    "dataEmissao": "2026-12-01",
+    "dataVencimento": "2026-12-20",
+    "dataRecebimento": "2026-12-01",
+    "valorRecebido": 2400.0,
+    "formaRecebimento": {
+        "id": 2,
+        "nome": "PIX"
+    },
+    "situacao": "RECEBIDA",
+    "dataCadastro": "2026-12-01T22:54:19.763631",
+    "dataAtualizacao": "2026-12-01T22:54:19.763631"
+}
+
+# Relatorio: o relatorio-service pergunta os totais aos dois servicos de contas e calcula os saldos.
+
+$ curl -X GET http://localhost:8104/api/relatorios/resumo
+HTTP 200  (279 ms)
+{
+    "completo": true,
+    "indisponiveis": [],
+    "contasPagar": {
+        "porSituacao": [
+            {
+                "situacao": "ABERTA",
+                "quantidade": 2,
+                "valor": 1262.4
+            },
+            {
+                "situacao": "PAGA",
+                "quantidade": 2,
+                "valor": 2210.0
+            },
+            {
+                "situacao": "VENCIDA",
+                "quantidade": 1,
+                "valor": 830.5
+            },
+            {
+                "situacao": "CANCELADA",
+                "quantidade": 1,
+                "valor": 150.0
+            }
+        ],
+        "totalEmAberto": 1262.4,
+        "totalVencido": 830.5,
+        "totalQuitado": 2210.0
+    },
+    "contasReceber": {
+        "porSituacao": [
+            {
+                "situacao": "ABERTA",
+                "quantidade": 2,
+                "valor": 1930.0
+            },
+            {
+                "situacao": "RECEBIDA",
+                "quantidade": 2,
+                "valor": 2675.0
+            },
+            {
+                "situacao": "VENCIDA",
+                "quantidade": 1,
+                "valor": 430.0
+            },
+            {
+                "situacao": "CANCELADA",
+                "quantidade": 1,
+                "valor": 199.9
+            }
+        ],
+        "totalEmAberto": 1930.0,
+        "totalVencido": 430.0,
+        "totalQuitado": 2675.0
+    },
+    "saldoRealizado": 465.0,
+    "saldoPrevisto": 267.1
+}

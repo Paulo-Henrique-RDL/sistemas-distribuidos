@@ -1,0 +1,52 @@
+Saida dos testes automatizados dos quatro microsservicos
+Executado em 01/12/2026 22:56
+
+==============================================================================
+$ ./mvnw -f cadastro-service test
+==============================================================================
+[INFO] Running br.edu.ifgoiano.cadastro.controlador.CategoriaEFormaControladorTest
+[INFO] Tests run: 3, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 10.49 s -- in br.edu.ifgoiano.cadastro.controlador.CategoriaEFormaControladorTest
+[INFO] Running br.edu.ifgoiano.cadastro.controlador.PessoaControladorTest
+[INFO] Tests run: 8, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 0.263 s -- in br.edu.ifgoiano.cadastro.controlador.PessoaControladorTest
+[INFO] Results:
+[INFO] Tests run: 11, Failures: 0, Errors: 0, Skipped: 0
+[INFO] BUILD SUCCESS
+
+==============================================================================
+$ ./mvnw -f contas-pagar-service test
+==============================================================================
+[INFO] Running br.edu.ifgoiano.contaspagar.controlador.ContaPagarControladorTest
+[INFO] Tests run: 16, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 12.66 s -- in br.edu.ifgoiano.contaspagar.controlador.ContaPagarControladorTest
+[INFO] Running br.edu.ifgoiano.contaspagar.controlador.DistribuicaoTest
+[INFO] Tests run: 12, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 0.442 s -- in br.edu.ifgoiano.contaspagar.controlador.DistribuicaoTest
+[INFO] Running br.edu.ifgoiano.contaspagar.integracao.CadastroClientTest
+[INFO] Tests run: 5, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 2.194 s -- in br.edu.ifgoiano.contaspagar.integracao.CadastroClientTest
+[INFO] Running br.edu.ifgoiano.contaspagar.modelo.SituacaoDerivadaTest
+[INFO] Tests run: 4, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 0.007 s -- in br.edu.ifgoiano.contaspagar.modelo.SituacaoDerivadaTest
+[INFO] Results:
+[INFO] Tests run: 37, Failures: 0, Errors: 0, Skipped: 0
+[INFO] BUILD SUCCESS
+
+==============================================================================
+$ ./mvnw -f contas-receber-service test
+==============================================================================
+[INFO] Running br.edu.ifgoiano.contasreceber.controlador.ContaReceberControladorTest
+[INFO] Tests run: 16, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 12.42 s -- in br.edu.ifgoiano.contasreceber.controlador.ContaReceberControladorTest
+[INFO] Running br.edu.ifgoiano.contasreceber.controlador.DistribuicaoTest
+[INFO] Tests run: 12, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 0.446 s -- in br.edu.ifgoiano.contasreceber.controlador.DistribuicaoTest
+[INFO] Running br.edu.ifgoiano.contasreceber.integracao.CadastroClientTest
+[INFO] Tests run: 5, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 2.191 s -- in br.edu.ifgoiano.contasreceber.integracao.CadastroClientTest
+[INFO] Running br.edu.ifgoiano.contasreceber.modelo.SituacaoDerivadaTest
+[INFO] Tests run: 4, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 0.007 s -- in br.edu.ifgoiano.contasreceber.modelo.SituacaoDerivadaTest
+[INFO] Results:
+[INFO] Tests run: 37, Failures: 0, Errors: 0, Skipped: 0
+[INFO] BUILD SUCCESS
+
+==============================================================================
+$ ./mvnw -f relatorio-service test
+==============================================================================
+[INFO] Running br.edu.ifgoiano.relatorio.controlador.RelatorioControladorTest
+[INFO] Tests run: 5, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 6.348 s -- in br.edu.ifgoiano.relatorio.controlador.RelatorioControladorTest
+[INFO] Results:
+[INFO] Tests run: 5, Failures: 0, Errors: 0, Skipped: 0
+[INFO] BUILD SUCCESS
